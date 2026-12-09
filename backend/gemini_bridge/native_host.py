@@ -122,7 +122,7 @@ def dispatch(request, directory=None):
         if op == "usage.snapshot":
             fields[op] |= set(request) & {"fiveH", "weekly", "resetsFive", "resetsWeekly"}
         if op == "usage.query":
-            fields[op] |= set(request) & {"path"}
+            fields[op] |= set(request) & {"path", "weekReset"}
         if op == "approvals.list" and "cursor" in request:
             fields[op] = {"cursor"}
         if request.keys() != fields[op] | {"v", "op"}:

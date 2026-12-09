@@ -1786,9 +1786,10 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   );
   position: relative;
   isolation: isolate;
-  /* 允许浮岛随内容变长：中间的文件操作标签和右侧统计都不再被挤掉 */
-  width: max-content;
-  min-width: 100%;
+  /* 浮岛左右各外扩 32px：中间的文件操作标签和右侧统计都不再被挤掉 */
+  width: calc(100% + 64px);
+  margin-left: -32px;
+  margin-right: -32px;
   max-width: calc(100vw - 24px);
   border-radius: 999px;
   padding: 1.5px;
