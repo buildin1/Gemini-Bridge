@@ -10777,6 +10777,19 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
   let pendingVisibleRescan = false;
   let mutateTimer = null;
+  let bgConsentTimer = null;
+
+  // 后台标签页也要自动处理本 Bridge 的确认卡（跨会话自动允许），但只做最轻的活：
+  // 复用 scanWebConsent（精确 DOM 查询 + 指纹去重 + 500ms 冷却），绝不触发 render/锚点同步。
+  // 浏览器会节流后台定时器，但 MutationObserver 在后台仍随 DOM 变化触发，故确认卡一挂载即可被捕获。
+  function scheduleBgConsentScan() {
+    if (bgConsentTimer) return;
+    bgConsentTimer = setTimeout(() => {
+      bgConsentTimer = null;
+      if (destroyed || !document.hidden || !state.skipWebConsent) return;
+      try { scanWebConsent(); } catch {}
+    }, 350);
+  }
 
   const onVisibilityChange = () => {
     if (destroyed) return;
@@ -10816,6 +10829,31 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   const observer = new MutationObserver((records) => {
     if (document.hidden) {
       pendingVisibleRescan = true;
+      // 后台极轻量探测：仅检查新增节点是否可能是网页确认卡，命中才调度一次节流扫描。
+      // 只遍历新增节点（有上限），不碰 render / 锚点 / rAF，避免后台耗性能。
+      if (state.skipWebConsent) {
+        let checked = 0;
+        outer:
+        for (const rec of records) {
+          const added = rec.addedNodes;
+          if (!added || !added.length) continue;
+          for (let i = 0; i < added.length && checked < MAX_INSTANT_CONSENT_CHECKS; i++) {
+            const n = added[i];
+            if (!(n instanceof Element)) continue;
+            checked++;
+            if (
+              n.tagName === "REMY-CONFIRMATION-CARD-V2" ||
+              n.tagName === "REMY-CONFIRMATION-CARD" ||
+              n.hasAttribute?.("data-preview-consent-card") ||
+              n.matches?.(CONSENT_CARD_SELECTOR) ||
+              (n.childElementCount > 0 && n.childElementCount <= 12 && n.querySelector?.(CONSENT_CARD_SELECTOR))
+            ) {
+              scheduleBgConsentScan();
+              break outer;
+            }
+          }
+        }
+      }
       return;
     }
     let external = false;
@@ -10959,6 +10997,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     document.removeEventListener("click", onPageClick, true);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     observer.disconnect();
+    if (bgConsentTimer) clearTimeout(bgConsentTimer);
     pillResizeObserver?.disconnect();
     topResizeObserver?.disconnect();
     if (trackRaf) cancelAnimationFrame(trackRaf);
