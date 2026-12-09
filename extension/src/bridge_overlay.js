@@ -1793,6 +1793,10 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   max-width: calc(100vw - 24px);
   border-radius: 999px;
   padding: 1.5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
 }
 
 .gb-bar-shell[data-call-mode="pending"] {
@@ -2271,6 +2275,17 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   flex: none;
 }
 .gb-usage-pill:hover { color: var(--ink); border-color: var(--border-strong); }
+.gb-subisland {
+  display: inline-flex; align-items: center; justify-content: center;
+  gap: 8px; height: 20px; padding: 0 12px;
+  border-radius: 999px; border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--muted) 48%, transparent);
+  color: var(--ink-sec); font-size: 10px; font-weight: 500;
+  white-space: nowrap; user-select: none; opacity: .92;
+  max-width: 100%; overflow: hidden;
+  transition: opacity 200ms ease;
+}
+.gb-subisland:hover { opacity: 1; }
 .gb-usage-seg {
   display: inline-flex;
   align-items: center;
@@ -9735,6 +9750,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           : null;
 
     const midExtras = [];
+    let meterPill = null;
     // 用量条：融入浮岛，显示当前 5 小时与每周额度（只读 Gemini 同源数据）
     {
       const usage = state.usage;
@@ -9798,7 +9814,18 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
             el("span", { class: "gb-usage-seg-label", text: "7d" }),
             el("span", { text: weekPct == null ? "?" : `${weekPct}%` }),
           ]),
-          el("span", { class: "gb-usage-sep", text: "·" }),
+        ]
+      );
+      meterPill = el(
+        "span",
+        {
+          class: "gb-subisland",
+          title,
+          "data-action": "usage-refresh",
+          role: "button",
+          tabindex: "0",
+        },
+        [
           el("span", {
             class: "gb-usage-seg",
             title: `${sessionTokens} ${tr("overlay.usageTokens")} · ${tr("overlay.usageSessionCost")}`,
@@ -9851,6 +9878,19 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           fetchUsage({ force: true });
         }
       });
+      if (meterPill) {
+        meterPill.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          fetchUsage({ force: true });
+        });
+        meterPill.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            ev.stopPropagation();
+            fetchUsage({ force: true });
+          }
+        });
+      }
       midExtras.push(usagePill);
     }
     if (mcpSignal.active && mcpSignal.label) {
@@ -10309,6 +10349,13 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       shellChildren.push(haloWrap, ringWrap);
     }
     shellChildren.push(barNode);
+    if (meterPill) {
+      if (visualIsland) {
+        shellChildren.push(meterPill);
+      } else {
+        midExtras.push(meterPill);
+      }
+    }
 
     const shell = el(
       "div",
@@ -10319,6 +10366,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         "data-glow-paused": String(hasPoppedCard),
         "data-call-mode": glowMode,
         "data-risk": glowRisk,
+        "data-island-compact": String(Boolean(islandCompact)),
       },
       shellChildren
     );
