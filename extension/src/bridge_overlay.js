@@ -6558,14 +6558,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         if (atBottom) {
           const inputWrap = pill.closest("input-container") || pill.closest(".input-area-container");
           if (inputWrap && vh - pillRect.bottom < 46) {
-            if (paddedContainer !== inputWrap || inputWrap.style.paddingBottom !== "48px") {
+            if (paddedContainer !== inputWrap || inputWrap.style.paddingBottom !== "76px") {
               if (paddedContainer !== inputWrap) {
                 restorePaddedContainer();
                 paddedContainer = inputWrap;
                 paddedOrigBottom = inputWrap.style.paddingBottom || "";
                 inputWrap.setAttribute("data-gb-padded", "1");
               }
-              inputWrap.style.paddingBottom = "48px";
+              inputWrap.style.paddingBottom = "76px";
               pillRect = pill.getBoundingClientRect();
             }
           }
@@ -6574,8 +6574,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         const pillLeft = Math.round(Math.max(12, Math.min(pillRect.left, vw - pillWidth - 12)));
         // 输入框未彻底落底前先直奔视口底边，绝不把屏幕中段/输入框上方误当终点；落底后精确锁在输入框下沿 +6px
         const bottomTop = atBottom
-          ? Math.round(Math.min(pillRect.bottom + 6, vh - 42))
-          : Math.round(Math.max(60, vh - 44));
+          ? Math.round(Math.min(pillRect.bottom + 6, vh - 72))
+          : Math.round(Math.max(60, vh - 72));
         return {
           cx: pillLeft + pillWidth / 2,
           top: bottomTop,
@@ -6590,7 +6590,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     const barLeft = Math.round(Math.max(12, Math.min(centerX - barWidth / 2, vw - barWidth - 12)));
     return {
       cx: barLeft + barWidth / 2,
-      top: Math.round(Math.max(60, vh - 44)),
+      top: Math.round(Math.max(60, vh - 72)),
       width: barWidth,
       pillSettled: false,
     };
@@ -6920,14 +6920,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       if (!isHomeMode) {
         const inputWrap = pill.closest("input-container") || pill.closest(".input-area-container");
         if (inputWrap && vh - pillRect.bottom < 46) {
-          if (paddedContainer !== inputWrap || inputWrap.style.paddingBottom !== "48px") {
+          if (paddedContainer !== inputWrap || inputWrap.style.paddingBottom !== "76px") {
             if (paddedContainer !== inputWrap) {
               restorePaddedContainer();
               paddedContainer = inputWrap;
               paddedOrigBottom = inputWrap.style.paddingBottom || "";
               inputWrap.setAttribute("data-gb-padded", "1");
             }
-            inputWrap.style.paddingBottom = "48px";
+            inputWrap.style.paddingBottom = "76px";
             pillRect = pill.getBoundingClientRect();
           }
         }
@@ -6998,8 +6998,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           barLeft = pillLeft;
           const atBottom = pillRect.bottom >= vh * 0.78;
           bottomTop = atBottom
-            ? Math.round(Math.min(pillRect.bottom + 6, vh - 42))
-            : Math.round(Math.max(60, vh - 44));
+            ? Math.round(Math.min(pillRect.bottom + 6, vh - 72))
+            : Math.round(Math.max(60, vh - 72));
         }
         applyBottomRestStyle({
           left: barLeft,
@@ -7084,7 +7084,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           // 旧对话页刷新初始几十毫秒：先隐身等输入框落位，避免首帧底部乱闪
           const barWidth = Math.round(Math.min(720, vw - 28));
           const barLeft = Math.round(Math.max(12, Math.min(centerX - barWidth / 2, vw - barWidth - 12)));
-          const bottomTop = Math.round(Math.max(60, vh - 46));
+          const bottomTop = Math.round(Math.max(60, vh - 72));
           applyBottomRestStyle({
             left: barLeft,
             top: bottomTop,
