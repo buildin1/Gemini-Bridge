@@ -59,6 +59,9 @@ function storageSet(key, value) {
 
 const CSS = `
   :host { all: initial; display: block; }
+  /* 归档是独立于 All 列表的区块：与置顶块之间留分隔线，不混进会话列表 */
+  :host([data-gbpin="archive"]) { margin-top: 6px; padding-top: 4px; border-top: 1px solid rgba(0,0,0,.10); }
+  :host([data-gbpin="archive"][data-theme="dark"]) { border-top-color: rgba(255,255,255,.14); }
   * { box-sizing: border-box; }
   .wrap {
     --fg: #1f1f1f;
@@ -272,8 +275,8 @@ export function mountSidebarPins() {
       if (rows.size >= MAX_ROWS) break;
       const path = safePath(a);
       if (!path) continue;
-      // 被"收起会话列表"整体隐藏的行仍要识别（否则收起后置顶/归档块会被判定为无列表而隐藏）
-      const inCollapsed = Boolean(a.closest("[data-gbp-collapsed]"));
+      // 被"收起会话列表"逐行隐藏的行仍要识别（否则收起后置顶/归档块会被判定为无列表而隐藏）
+      const inCollapsed = Boolean(a.closest("[data-gbp-collapsed-row]")) || Boolean(a.closest("[data-gbp-collapsed]"));
       if (!inCollapsed && !isVisibleEl(a)) continue;
       const rect = a.getBoundingClientRect();
       // 侧栏在左侧：限制横向位置，避免把正文区链接误判成会话行
@@ -312,10 +315,10 @@ export function mountSidebarPins() {
   // 置顶块要"贴着列表上沿"，而不是侧栏最顶部：
   // 优先插在列表上方最近的分组标题/筛选条（All / 最近 / Recent…）之前；找不到就插在第一组会话行之前。
   function resolveMount(scroller, row) {
-    const scrollerRect = scroller.getBoundingClientRect();
-    const rowRect = row.getBoundingClientRect();
     let labelHost = null;
-    let labelTop = Infinity;
+    // 按 DOM 顺序取第一个位于会话行之前的分组标题，而不是按视口位置取"最靠上"的。
+    // 侧栏滚动后，真正的 All 标题会滚出视口（rect.top 为负），旧逻辑把它过滤掉，
+    // 结果选中列表中间的某个标题，把置顶/归档块插进了列表内部。
     for (const el of scroller.querySelectorAll("span, div, button, p, h2, h3")) {
       if (el.closest(`[data-${NS}]`)) continue;
       const text = (el.textContent || "").trim();
@@ -324,13 +327,9 @@ export function mountSidebarPins() {
       if (el.querySelector('a[href*="/app/"]')) continue;
       const rect = el.getBoundingClientRect();
       if (rect.width < 8 || rect.height < 8) continue;
-      if (rect.top + rect.height / 2 >= rowRect.top) continue;
-      if (rect.top < scrollerRect.top - 2) continue;
-      // 取最靠上的那个标题（如 All 筛选条），置顶块插在它上方、"New chat/搜索" 下方
-      if (rect.top < labelTop) {
-        labelTop = rect.top;
-        labelHost = el;
-      }
+      if (!(el.compareDocumentPosition(row) & 4 /* FOLLOWING */)) continue;
+      labelHost = el;
+      break;
     }
     let before = null;
     if (labelHost) {
@@ -386,6 +385,7 @@ export function mountSidebarPins() {
   }
 
   function resolveScroller(row) {
+    if (!row) return null;
     if (state.scroller?.isConnected && state.scroller.contains(row)) return state.scroller;
     const scrollable = findScrollContainer(row);
     if (scrollable) {
@@ -432,19 +432,31 @@ export function mountSidebarPins() {
     return best;
   }
 
-  function syncCollapse(row, scroller) {
-    const container = rowsContainer(scroller, row);
-    if (!container) return;
-    if (state.listCollapsed) {
-      if (container.getAttribute("data-gbp-collapsed") !== "1") {
-        container.setAttribute("data-gbp-prev-display", container.style.display || "");
-        container.setAttribute("data-gbp-collapsed", "1");
-        container.style.display = "none";
+  // 收起时逐行隐藏原生会话行，而不是隐藏它们的容器。
+  // 真机上发现置顶/归档块可能被 Gemini 塞进同一个容器里，整块 display:none
+  // 会把我们自己的区块一起藏掉；逐行隐藏则无论如何都不会波及它们。
+  function syncCollapse(rows, scroller) {
+    for (const info of rows.values()) {
+      const row = info.row;
+      if (state.listCollapsed) {
+        if (row.getAttribute("data-gbp-collapsed-row") !== "1") {
+          row.setAttribute("data-gbp-prev-display", row.style.display || "");
+          row.setAttribute("data-gbp-collapsed-row", "1");
+          row.style.display = "none";
+        }
+      } else if (row.getAttribute("data-gbp-collapsed-row") === "1") {
+        row.style.display = row.getAttribute("data-gbp-prev-display") || "";
+        row.removeAttribute("data-gbp-collapsed-row");
+        row.removeAttribute("data-gbp-prev-display");
       }
-    } else if (container.getAttribute("data-gbp-collapsed") === "1") {
-      container.style.display = container.getAttribute("data-gbp-prev-display") || "";
-      container.removeAttribute("data-gbp-collapsed");
-      container.removeAttribute("data-gbp-prev-display");
+    }
+    // 清掉旧版本留下的整块隐藏，避免升级后残留
+    if (scroller) {
+      for (const container of scroller.querySelectorAll("[data-gbp-collapsed]")) {
+        container.style.display = container.getAttribute("data-gbp-prev-display") || "";
+        container.removeAttribute("data-gbp-collapsed");
+        container.removeAttribute("data-gbp-prev-display");
+      }
     }
   }
 
@@ -769,6 +781,7 @@ export function mountSidebarPins() {
     const theme = state.theme;
     const open = kind === "archive" && state.archOpen ? "1" : "0";
     if (wrap.dataset.theme !== theme) wrap.dataset.theme = theme;
+    if (kind === "archive" && host.dataset.theme !== theme) host.dataset.theme = theme;
     if (kind === "archive" && wrap.dataset.archOpen !== open) wrap.dataset.archOpen = open;
     const cacheKey = kind === "pinned" ? "pinnedHtml" : "archiveHtml";
     if (state[cacheKey] !== html) {
@@ -798,6 +811,8 @@ export function mountSidebarPins() {
 
     state.theme = detectTheme();
     const rows = collectRows();
+    const scrollerForCollapse = resolveScroller(rows.values().next().value?.row);
+    syncCollapse(rows, scrollerForCollapse);
     state.rowCache = new Map();
     state.rowToPath = new WeakMap();
     let dirtyTitles = false;
@@ -851,11 +866,8 @@ export function mountSidebarPins() {
       return;
     }
     state.zeroStreak = 0;
-    const scroller = resolveScroller(firstRow.row);
-    if (scroller) {
-      syncCollapse(firstRow.row, scroller);
-      ensureListToggle(scroller, firstRow.row);
-    }
+    const scroller = scrollerForCollapse || resolveScroller(firstRow.row);
+    if (scroller) ensureListToggle(scroller, firstRow.row);
     if (!ensureHosts(firstRow.row)) return;
 
     syncHost(state.pinnedHost, renderPinnedHtml(), "pinned");
