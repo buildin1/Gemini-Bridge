@@ -1786,7 +1786,10 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   );
   position: relative;
   isolation: isolate;
-  width: 100%;
+  /* 允许浮岛随内容变长：中间的文件操作标签和右侧统计都不再被挤掉 */
+  width: max-content;
+  min-width: 100%;
+  max-width: calc(100vw - 24px);
   border-radius: 999px;
   padding: 1.5px;
 }
@@ -1948,7 +1951,7 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   font-size: 11.5px;
   color: var(--ink-sec);
   white-space: nowrap;
-  overflow: hidden;
+  overflow: visible;
   transition: background-color 260ms ease, border-color 720ms ease, box-shadow 780ms ease, padding 260ms ease;
 }
 
@@ -5102,7 +5105,12 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
   function fetchUsageCosts() {
     if (typeof transport.queryUsage !== "function" || !state.selectedConnectionId) return;
-    Promise.resolve(transport.queryUsage(state.selectedConnectionId, location.pathname || "/"))
+    const weeklyReset = state.usage?.resetsAt?.weekly ? Date.parse(state.usage.resetsAt.weekly) / 1000 : null;
+    Promise.resolve(transport.queryUsage(
+      state.selectedConnectionId,
+      location.pathname || "/",
+      Number.isFinite(weeklyReset) ? weeklyReset : null,
+    ))
       .then((summary) => {
         if (destroyed || !summary) return;
         state.usageCosts = summary;
@@ -9740,25 +9748,34 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(d);
       };
       const costs = state.usageCosts;
-      // 直接显示在岛上的会话费用：小额用美分，避免 0.0000 这种一坨数字
+      // 岛上直接显示会话/账号美元；小额保留精度，避免 0.0000 一坨数字
+      const fmtUsd = (v) => {
+        const n = Number(v) || 0;
+        return n >= 0.01 ? `$${n.toFixed(2)}` : n > 0 ? `$${n.toFixed(3)}` : "$0";
+      };
       const sessionUsd = costs?.session?.usd || 0;
-      const costText = sessionUsd >= 1
-        ? `$${sessionUsd.toFixed(2)}`
-        : sessionUsd >= 0.01
-          ? `$${sessionUsd.toFixed(2)}`
-          : sessionUsd > 0
-            ? `$${sessionUsd.toFixed(3)}`
-            : "$0";
+      const accountUsd = costs?.account?.usd || 0;
       const sessionTokens = (costs?.session?.in_tokens || 0) + (costs?.session?.out_tokens || 0);
       const accountTokens = (costs?.account?.in_tokens || 0) + (costs?.account?.out_tokens || 0);
+      const prevWeek = costs?.previous_week;
+      const prevTokens = (prevWeek?.in_tokens || 0) + (prevWeek?.out_tokens || 0);
+      const prevUsd = prevWeek?.usd || 0;
       const compactNum = (n) => n >= 1_000_000
         ? `${(n / 1_000_000).toFixed(1)}M`
         : n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
+      const prevWindow = costs?.previous_week_window;
+      const fmtDay = (sec) => {
+        if (!Number.isFinite(sec)) return "";
+        return new Intl.DateTimeFormat(undefined, { month: "numeric", day: "numeric" }).format(new Date(sec * 1000));
+      };
+      const prevRange = prevWindow
+        ? `${fmtDay(prevWindow.from)} - ${fmtDay(prevWindow.to)}`
+        : "";
       const title = usage?.error
         ? `${tr("overlay.usageError")}: ${usage.error}`
         : fivePct == null && weekPct == null
           ? tr("overlay.usageLoading")
-          : `${tr("overlay.usage5h")}: ${fivePct ?? "?"}%${usage?.resetsAt?.fiveHour ? ` · ${tr("overlay.usageReset")} ${fmtReset(usage.resetsAt.fiveHour)}` : ""}\n${tr("overlay.usageWeekly")}: ${weekPct ?? "?"}%${usage?.resetsAt?.weekly ? ` · ${tr("overlay.usageReset")} ${fmtReset(usage.resetsAt.weekly)}` : ""}\n${tr("overlay.usageUpdated")}: ${usage?.refreshedAt ? new Date(usage.refreshedAt).toLocaleTimeString() : "-"}\n${tr("overlay.usageSessionCost")}: ${sessionTokens} ${tr("overlay.usageTokens")} · $${sessionUsd.toFixed(4)}${costs?.account ? `\n${tr("overlay.usageAccountCost")}: ${(costs.account.in_tokens || 0) + (costs.account.out_tokens || 0)} ${tr("overlay.usageTokens")} · $${(costs.account.usd || 0).toFixed(4)}` : ""}`;
+          : `${tr("overlay.usage5h")}: ${fivePct ?? "?"}%${usage?.resetsAt?.fiveHour ? ` · ${tr("overlay.usageReset")} ${fmtReset(usage.resetsAt.fiveHour)}` : ""}\n${tr("overlay.usageWeekly")}: ${weekPct ?? "?"}%${usage?.resetsAt?.weekly ? ` · ${tr("overlay.usageReset")} ${fmtReset(usage.resetsAt.weekly)}` : ""}\n${tr("overlay.usageUpdated")}: ${usage?.refreshedAt ? new Date(usage.refreshedAt).toLocaleTimeString() : "-"}\n${tr("overlay.usageSessionCost")}: ${sessionTokens} ${tr("overlay.usageTokens")} · $${sessionUsd.toFixed(4)}\n${tr("overlay.usageAccountCost")}: ${accountTokens} ${tr("overlay.usageTokens")} · $${accountUsd.toFixed(4)}\n${tr("overlay.usagePrevWeek")}${prevRange ? ` (${prevRange})` : ""}: ${prevTokens} ${tr("overlay.usageTokens")} · $${prevUsd.toFixed(4)}`;
       const usagePill = el(
         "span",
         {
@@ -9782,10 +9799,28 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           ]),
           el("span", { class: "gb-usage-sep", text: "·" }),
           el("span", {
-            class: "gb-usage-cost",
-            title: `${sessionTokens} ${tr("overlay.usageTokens")}`,
-            text: costText,
-          }),
+            class: "gb-usage-seg",
+            title: `${sessionTokens} ${tr("overlay.usageTokens")} · ${tr("overlay.usageSessionCost")}`,
+          }, [
+            el("span", { class: "gb-usage-seg-label", text: tr("overlay.usageSessionTok") }),
+            el("span", { class: "gb-usage-cost", text: fmtUsd(sessionUsd) }),
+          ]),
+          el("span", { class: "gb-usage-sep", text: "·" }),
+          el("span", {
+            class: "gb-usage-seg",
+            title: `${accountTokens} ${tr("overlay.usageTokens")} · ${tr("overlay.usageAccountCost")}`,
+          }, [
+            el("span", { class: "gb-usage-seg-label", text: tr("overlay.usageAccountTok") }),
+            el("span", { class: "gb-usage-cost", text: fmtUsd(accountUsd) }),
+          ]),
+          el("span", { class: "gb-usage-sep", text: "·" }),
+          el("span", {
+            class: "gb-usage-seg",
+            title: `${prevTokens} ${tr("overlay.usageTokens")} · $${prevUsd.toFixed(4)}${prevRange ? ` · ${prevRange}` : ""}`,
+          }, [
+            el("span", { class: "gb-usage-seg-label", text: tr("overlay.usagePrevWeekShort") }),
+            el("span", { text: `${compactNum(prevTokens)} ${fmtUsd(prevUsd)}` }),
+          ]),
           el("span", { class: "gb-usage-sep", text: "·" }),
           el("span", {
             class: "gb-usage-seg",

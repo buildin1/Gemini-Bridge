@@ -372,7 +372,25 @@ class Store(NoteRouting):
             })
         return result
 
-    def usage_summary(self, cid, chat_path=None):
+    @staticmethod
+    def _previous_week_window(week_reset=None):
+        """上一完整额度周的 [start, end) 时间戳（秒）。
+
+        Gemini 的每周额度有固定重置时间，前端把下次重置时间传进来；
+        没有则用本地周一 00:00 作为边界。
+        """
+        try:
+            end = float(week_reset) if week_reset else 0.0
+        except (TypeError, ValueError):
+            end = 0.0
+        if not end or end <= 0:
+            now = time.time()
+            lt = time.localtime(now)
+            end = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+            end -= lt.tm_wday * 86400
+        return end - 14 * 86400, end - 7 * 86400
+
+    def usage_summary(self, cid, chat_path=None, week_reset=None):
         """Compact totals for the island tooltip: account-wide and per-session.
 
         Tool calls and quota snapshots can land on different Gemini OAuth links
@@ -398,7 +416,17 @@ class Store(NoteRouting):
             session = total(gemini_scope + " AND chat_path=?", (chat_path,)) if chat_path else {
                 "calls": 0, "in_tokens": 0, "out_tokens": 0, "usd": 0.0,
             }
-            return {"account": account, "session": session}
+            week_start, week_end = self._previous_week_window(week_reset)
+            previous_week = total(
+                gemini_scope + " AND created>=? AND created<?",
+                (week_start, week_end),
+            )
+            return {
+                "account": account,
+                "session": session,
+                "previous_week": previous_week,
+                "previous_week_window": {"from": week_start, "to": week_end},
+            }
 
     def register_catalog(self, instance, config, links):
         with self.tx() as db:

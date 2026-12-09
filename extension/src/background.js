@@ -240,7 +240,7 @@ async function handleOperation(message, sender) {
     case "usage.snapshot":
       return reportUsage(message.cid, message.fiveH, message.weekly, message.resetsFive, message.resetsWeekly);
     case "usage.query":
-      return queryUsage(message.cid, message.path);
+      return queryUsage(message.cid, message.path, message.weekReset);
     case "prefs.setLanguage":
       return setLanguage(message.lang);
     case "update.check":

@@ -823,6 +823,8 @@ export default Object.freeze({
   "overlay.usageAccountCost": "本账号调用/token/等值",
   "overlay.usageSessionTok": "会话",
   "overlay.usageAccountTok": "账号",
+  "overlay.usagePrevWeek": "上一额度周消耗",
+  "overlay.usagePrevWeekShort": "上周",
   "pins.pinned": "置顶",
   "pins.archived": "已归档",
   "pins.pinThis": "置顶此会话",

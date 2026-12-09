@@ -159,7 +159,9 @@ def dispatch(request, directory=None):
             )
             data = {"ok": True}
         elif op == "usage.query":
-            data = store.usage_summary(request["cid"], request.get("path"))
+            data = store.usage_summary(
+                request["cid"], request.get("path"), request.get("weekReset")
+            )
         elif op == "notes.enqueue":
             data = {"note": store.enqueue_note(request["text"], cid=request.get("cid", "*"),
                                                mode=request.get("mode", "note"), sender=request.get("from", "owner"),

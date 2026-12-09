@@ -823,6 +823,8 @@ export default Object.freeze({
   "overlay.usageAccountCost": "This account calls/tokens/equiv",
   "overlay.usageSessionTok": "session",
   "overlay.usageAccountTok": "account",
+  "overlay.usagePrevWeek": "Previous quota week",
+  "overlay.usagePrevWeekShort": "prev",
   "pins.pinned": "Pinned",
   "pins.archived": "Archived",
   "pins.pinThis": "Pin this chat",
