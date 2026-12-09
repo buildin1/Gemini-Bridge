@@ -2138,7 +2138,7 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 .gb-bar[data-island="true"] .gb-island-extra {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   flex: none;
   white-space: nowrap;
   padding-left: 7px;
@@ -2199,7 +2199,7 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 .gb-bar-left {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   flex-wrap: nowrap;
   flex: 1 1 auto;
   min-width: 0;
@@ -2251,6 +2251,7 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 .gb-bar-right {
   display: flex;
   align-items: center;
+  margin-left: auto;
   gap: 4px;
   flex-wrap: nowrap;
   flex: 0 0 auto;
@@ -9894,7 +9895,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           }
         });
       }
-      midExtras.push(usagePill, el("span", { class: "gb-group-sep", "aria-hidden": "true" }));
+      midExtras.push(usagePill);
     }
     if (mcpSignal.active && mcpSignal.label) {
       const livePill = el(
@@ -10193,7 +10194,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       ]);
       const extraChildren = [statusDotEl, statusTextEl, ...midExtras];
       if (right.children.length > 0) {
-        extraChildren.push(el("span", { class: "gb-island-sep", "aria-hidden": "true" }), right);
+        extraChildren.push(right);
       }
       const islandExtra = el(
         "div",
@@ -10268,10 +10269,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           }
         });
       }
-      const barChildren =
-        right.children.length > 0
-          ? [left, el("span", { class: "gb-island-sep", "aria-hidden": "true" }), right]
-          : [left];
+      const barChildren = right.children.length > 0 ? [left, right] : [left];
       barNode = el(
         "div",
         {
