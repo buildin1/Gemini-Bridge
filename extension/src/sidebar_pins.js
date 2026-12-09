@@ -15,6 +15,7 @@ const NS = "gbpin";
 const STORAGE_KEY = "gemini_bridge_chat_pins_v1";
 const LANG_KEY = "gemini_bridge_ui_lang_v1";
 const ARCHIVE_OPEN_KEY = "gemini_bridge_chat_archive_open_v1";
+const LIST_COLLAPSE_KEY = "gemini_bridge_chat_list_collapsed_v1";
 const CHAT_PATH_RE = /^\/(?:u\/\d+\/)?app\/[\w-]+$/;
 const DEBOUNCE_MS = 220;
 const MAX_ROWS = 240;
@@ -180,6 +181,9 @@ export function mountSidebarPins() {
     hiddenByUs: new Map(), // path -> row（我们自己隐藏的行，取消置顶/归档时要还原）
     boundRows: new WeakSet(),
     archOpen: false,
+    listCollapsed: false,
+    toggleBtn: null,
+    scroller: null,
     theme: "light",
     timer: null,
     hideTimer: null,
@@ -204,6 +208,7 @@ export function mountSidebarPins() {
     const pref = normalizeLangPref(await storageGet(LANG_KEY, "auto"));
     langOverride = pref === "auto" ? detectBrowserLang() : pref;
     state.archOpen = Boolean(await storageGet(ARCHIVE_OPEN_KEY, false));
+    state.listCollapsed = Boolean(await storageGet(LIST_COLLAPSE_KEY, false));
     const all = await storageGet(STORAGE_KEY, {});
     state.accountKey = currentAccountKey();
     state.slice = normalizeSlice(all?.[state.accountKey]);
@@ -267,7 +272,9 @@ export function mountSidebarPins() {
       if (rows.size >= MAX_ROWS) break;
       const path = safePath(a);
       if (!path) continue;
-      if (!isVisibleEl(a)) continue;
+      // 被"收起会话列表"整体隐藏的行仍要识别（否则收起后置顶/归档块会被判定为无列表而隐藏）
+      const inCollapsed = Boolean(a.closest("[data-gbp-collapsed]"));
+      if (!inCollapsed && !isVisibleEl(a)) continue;
       const rect = a.getBoundingClientRect();
       // 侧栏在左侧：限制横向位置，避免把正文区链接误判成会话行
       if (rect.left > Math.min(460, innerWidth * 0.55)) continue;
@@ -340,9 +347,9 @@ export function mountSidebarPins() {
     return before;
   }
 
-  function ensureHost(kind, parent, before) {
+  function ensureHostEl(kind, parent) {
     let host = kind === "pinned" ? state.pinnedHost : state.archiveHost;
-    if (host?.isConnected && host.parentElement === parent && host.nextSibling === (before || null)) return host;
+    if (host?.isConnected && host.parentElement === parent) return host;
     if (!host) {
       host = doc.createElement("div");
       host.setAttribute(`data-${NS}`, kind);
@@ -354,24 +361,157 @@ export function mountSidebarPins() {
       wrap.addEventListener("click", onHostClick);
       wrap.addEventListener("keydown", onHostKeydown);
     }
-    try {
-      parent.insertBefore(host, before || null);
-    } catch {
-      return host;
-    }
     if (kind === "pinned") state.pinnedHost = host;
     else state.archiveHost = host;
     return host;
   }
 
+  // 置顶块与归档块都贴在同一处（列表上沿之上），顺序固定为 [置顶][已归档]，
+  // 这样归档不会沉到长列表最底部、被“All”淹没。
+  function ensureTopHosts(parent, before) {
+    const pinned = ensureHostEl("pinned", parent);
+    const archive = ensureHostEl("archive", parent);
+    const anchor = before || null;
+    const inOrder = pinned.parentElement === parent && pinned.nextElementSibling === archive;
+    const beforeAnchor = !anchor || Boolean(pinned.compareDocumentPosition(anchor) & 4 /* FOLLOWING */);
+    if (!inOrder || !beforeAnchor) {
+      try {
+        parent.insertBefore(pinned, anchor);
+        parent.insertBefore(archive, anchor);
+      } catch {
+        /* 宿主页结构可能正在重渲染，下一轮再试 */
+      }
+    }
+    return Boolean(state.pinnedHost?.isConnected && state.archiveHost?.isConnected);
+  }
+
   function resolveScroller(row) {
+    if (state.scroller?.isConnected && state.scroller.contains(row)) return state.scroller;
     const scrollable = findScrollContainer(row);
-    if (scrollable) return scrollable;
+    if (scrollable) {
+      state.scroller = scrollable;
+      return scrollable;
+    }
     // 列表没到滚动高度时，退到"行容器"的上一层（通常才是含 All 标签/最近标题的列表区）
     const rowsParent = row.parentElement;
     const up = rowsParent?.parentElement;
-    if (!up || up === doc.body || up === doc.documentElement) return rowsParent;
-    return up.childElementCount > 1 ? up : rowsParent;
+    const picked = !up || up === doc.body || up === doc.documentElement || up.childElementCount <= 1 ? rowsParent : up;
+    state.scroller = picked;
+    return picked;
+  }
+
+  function rowsContainer(scroller, row) {
+    let node = row;
+    while (node.parentElement && node.parentElement !== scroller) node = node.parentElement;
+    return node.parentElement === scroller ? node : null;
+  }
+
+  // 找"离会话行最近"的那个分组标题（通常是"最近"/"Recent"），把收起开关挂到它右侧
+  function findNearestHeader(scroller, row) {
+    const rowRect = row.getBoundingClientRect();
+    const scrollerRect = scroller.getBoundingClientRect();
+    const rowHidden = rowRect.height < 2;
+    let best = null;
+    let bestTop = -Infinity;
+    for (const el of scroller.querySelectorAll("span, div, button, p, h2, h3")) {
+      if (el.closest(`[data-${NS}]`)) continue;
+      if (el.hasAttribute(`data-${NS}-toggle`)) continue;
+      const text = (el.textContent || "").trim();
+      if (!text || text.length > 24) continue;
+      if (!GROUP_LABEL_RE.test(text)) continue;
+      if (el.querySelector('a[href*="/app/"]')) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 8 || rect.height < 8) continue;
+      if (rect.top + rect.height / 2 < scrollerRect.top - 2) continue;
+      if (!rowHidden && rect.top + rect.height / 2 >= rowRect.top) continue;
+      if (rect.top > bestTop) {
+        bestTop = rect.top;
+        best = el;
+      }
+    }
+    return best;
+  }
+
+  function syncCollapse(row, scroller) {
+    const container = rowsContainer(scroller, row);
+    if (!container) return;
+    if (state.listCollapsed) {
+      if (container.getAttribute("data-gbp-collapsed") !== "1") {
+        container.setAttribute("data-gbp-prev-display", container.style.display || "");
+        container.setAttribute("data-gbp-collapsed", "1");
+        container.style.display = "none";
+      }
+    } else if (container.getAttribute("data-gbp-collapsed") === "1") {
+      container.style.display = container.getAttribute("data-gbp-prev-display") || "";
+      container.removeAttribute("data-gbp-collapsed");
+      container.removeAttribute("data-gbp-prev-display");
+    }
+  }
+
+  const CHEVRON_SVG =
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+
+  function ensureListToggle(scroller, row) {
+    const header = findNearestHeader(scroller, row);
+    if (!header) return;
+    let btn = state.toggleBtn;
+    if (!btn) {
+      btn = doc.createElement("span");
+      btn.setAttribute(`data-${NS}-toggle`, "1");
+      btn.setAttribute("role", "button");
+      btn.setAttribute("tabindex", "0");
+      btn.style.cssText =
+        "margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;flex:0 0 auto;border-radius:999px;cursor:pointer;opacity:.6;";
+      btn.innerHTML = CHEVRON_SVG;
+      btn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleListCollapse();
+      });
+      btn.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        event.stopPropagation();
+        toggleListCollapse();
+      });
+      btn.addEventListener("pointerenter", () => {
+        btn.style.opacity = "1";
+      });
+      btn.addEventListener("pointerleave", () => {
+        btn.style.opacity = "0.6";
+      });
+      state.toggleBtn = btn;
+    }
+    if (btn.parentElement !== header) {
+      const display = getComputedStyle(header).display;
+      if (display === "block" || display === "inline") {
+        if (!header.hasAttribute("data-gbp-flex")) {
+          header.setAttribute("data-gbp-flex", display);
+          header.style.display = "flex";
+          header.style.alignItems = "center";
+        }
+      }
+      try {
+        header.appendChild(btn);
+      } catch {
+        return;
+      }
+    }
+    const svg = btn.firstElementChild;
+    const rotate = state.listCollapsed ? "rotate(180deg)" : "none";
+    if (svg && svg.style.transform !== rotate) svg.style.transform = rotate;
+    const label = state.listCollapsed ? L("pins.expandList") : L("pins.collapseList");
+    if (btn.title !== label) {
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+    }
+  }
+
+  function toggleListCollapse() {
+    state.listCollapsed = !state.listCollapsed;
+    storageSet(LIST_COLLAPSE_KEY, state.listCollapsed);
+    hideChips();
+    apply();
   }
 
   function ensureHosts(row) {
@@ -388,11 +528,7 @@ export function mountSidebarPins() {
       before = resolveMount(scroller, row);
     }
     if (!parent) return false;
-
-    ensureHost("pinned", parent, before);
-    if (parent === scroller) ensureHost("archive", scroller, null);
-    else ensureHost("archive", parent, scroller.nextSibling);
-    return Boolean(state.pinnedHost?.isConnected && state.archiveHost?.isConnected);
+    return ensureTopHosts(parent, before);
   }
 
   function ensureChipHost() {
@@ -715,6 +851,11 @@ export function mountSidebarPins() {
       return;
     }
     state.zeroStreak = 0;
+    const scroller = resolveScroller(firstRow.row);
+    if (scroller) {
+      syncCollapse(firstRow.row, scroller);
+      ensureListToggle(scroller, firstRow.row);
+    }
     if (!ensureHosts(firstRow.row)) return;
 
     syncHost(state.pinnedHost, renderPinnedHtml(), "pinned");

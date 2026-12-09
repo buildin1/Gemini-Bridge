@@ -830,4 +830,6 @@ export default Object.freeze({
   "pins.archive": "归档",
   "pins.archiveThis": "归档此会话",
   "pins.unarchive": "取消归档",
+  "pins.collapseList": "收起会话列表",
+  "pins.expandList": "展开会话列表",
 });
