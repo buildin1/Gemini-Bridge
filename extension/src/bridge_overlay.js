@@ -10352,8 +10352,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     }
     barWrapChildren.push(barNode);
     const shellChildren = [el("div", { class: "gb-bar-wrap" }, barWrapChildren)];
-    // 聊天页与首页都固定把计量副岛挂在主岛下方（在光晕 wrapper 之外）
-    if (meterPill) shellChildren.push(meterPill);
+    // 新会话页（顶部岛）不显示计量副岛；进入对话后才显示
+    if (meterPill && !islandMode) shellChildren.push(meterPill);
 
     const shell = el(
       "div",
