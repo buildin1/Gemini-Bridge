@@ -1814,6 +1814,13 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   );
 }
 
+.gb-bar-wrap {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  flex: none;
+}
+
 .gb-bar-halo,
 .gb-bar-ring {
   --glow-op: 1;
@@ -10331,7 +10338,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       }
     }
 
-    const shellChildren = [];
+    // 光晕只包住主岛：单独一层 wrapper，副岛落在 wrapper 外面，不共享特效
+    const barWrapChildren = [];
     if (glowPhase !== "off") {
       // 与权限确认卡片共用完全一致的相位同步公式，点亮与黯淡淡出全程不断档
       const durMs = glowMode === "pending" ? 5600 : 3400;
@@ -10347,10 +10355,11 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       if (glowPhase === "fading") {
         barNode.style.animationDelay = glowFadeDelay;
       }
-      shellChildren.push(haloWrap, ringWrap);
+      barWrapChildren.push(haloWrap, ringWrap);
     }
-    shellChildren.push(barNode);
-    // 聊天页与首页都固定把计量副岛挂在主岛下方
+    barWrapChildren.push(barNode);
+    const shellChildren = [el("div", { class: "gb-bar-wrap" }, barWrapChildren)];
+    // 聊天页与首页都固定把计量副岛挂在主岛下方（在光晕 wrapper 之外）
     if (meterPill) shellChildren.push(meterPill);
 
     const shell = el(
