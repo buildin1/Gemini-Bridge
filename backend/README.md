@@ -26,6 +26,11 @@ Choose one service start mode:
   start it with `gemini-bridge serve --origin https://your-domain.example`.
   The proxy forwards to the loopback listener. Both TLS and the configured
   OAuth origin must match the address clients see.
+  By default the listener binds to `127.0.0.1` only. If the reverse proxy runs on
+  another host, set `GEMINI_BRIDGE_BIND=0.0.0.0` (or a specific local IP) to make
+  the listener reachable from that host. This exposes the HTTP service on the
+  network: restrict it at the firewall to the proxy's IP only, and always put it
+  behind HTTPS whose origin matches `--origin`.
 
 If another service already uses the default port, choose a free one with
 `--port`, or set `GEMINI_BRIDGE_PORT`. The registered native host reads the

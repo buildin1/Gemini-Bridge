@@ -67,6 +67,23 @@ def port_number(value=None):
     return port
 
 
+def bind_host():
+    """Loopback by default; opt in to all interfaces for a trusted reverse proxy.
+
+    GEMINI_BRIDGE_BIND=0.0.0.0 exposes the loopback listener on every interface
+    so an external HTTPS reverse proxy on another host can forward to it. Unset,
+    behaviour is unchanged (127.0.0.1 only).
+    """
+    import ipaddress
+
+    host = os.environ.get("GEMINI_BRIDGE_BIND", "").strip() or "127.0.0.1"
+    try:
+        ipaddress.ip_address(host)
+    except ValueError as exc:
+        raise ValueError("GEMINI_BRIDGE_BIND must be a single IP address.") from exc
+    return host
+
+
 def validate_origin(value, port):
     origin = value.rstrip("/") if value else f"http://127.0.0.1:{port}"
     url = urlsplit(origin)

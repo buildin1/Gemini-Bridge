@@ -19,7 +19,7 @@ from pathlib import Path
 from . import __version__
 from .i18n import t
 from .reply_cli import add_reply_arguments, submit_reply
-from .settings import port_number, read_json, state_dir, state_lock, validate_origin, write_json
+from .settings import bind_host, port_number, read_json, state_dir, state_lock, validate_origin, write_json
 
 EMPTY = {"default": None, "projects": {}}
 NAME = re.compile(r"[a-zA-Z0-9_-]{1,64}")
@@ -289,6 +289,7 @@ def run(directory, args, *, mode=None, on_ready=None, stop_event=None, external_
     if auth_mode not in ("oauth", "secret-url"):
         raise ValueError(f"Unsupported auth mode: {auth_mode!r}")
     port = port_number(args.port)
+    host = bind_host()
     with state_lock(directory), socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         if not (directory / "projects.json").exists():
             init(directory)
@@ -297,7 +298,7 @@ def run(directory, args, *, mode=None, on_ready=None, stop_event=None, external_
         bind_deadline = time.monotonic() + 3.0
         while True:
             try:
-                listener.bind(("127.0.0.1", port))
+                listener.bind((host, port))
                 break
             except OSError as exc:
                 if getattr(exc, "winerror", None) != 10048 and getattr(exc, "errno", None) != 98:
@@ -319,7 +320,7 @@ def run(directory, args, *, mode=None, on_ready=None, stop_event=None, external_
                 directory, port, origin, power=args.enable_power,
                 plugins=[] if args.no_plugins else args.plugin, nonce=nonce,
                 auth_mode=auth_mode, secret_token=secret_token,
-                approval_wait=getattr(args, "approval_wait", None),
+                approval_wait=getattr(args, "approval_wait", None), host=host,
             )
             runtime = directory / "runtime.json"
             write_json(runtime, {

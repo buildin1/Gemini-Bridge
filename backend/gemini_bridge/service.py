@@ -104,7 +104,7 @@ class _SecretUrlAuthMiddleware(BaseHTTPMiddleware):
 
 def build_app(
     state, port, origin, *, power=False, plugins=None, nonce, auth_mode="oauth", secret_token=None,
-    approval_wait=None,
+    approval_wait=None, host="127.0.0.1",
 ):
     if auth_mode not in ("oauth", "secret-url"):
         raise ValueError(f"Unsupported auth_mode: {auth_mode!r}")
@@ -129,7 +129,7 @@ def build_app(
             json_response=True,
             streamable_http_path=f"/mcp/{active_secret}",
             transport_security=TransportSecuritySettings(
-                allowed_hosts=[urlsplit(origin).netloc, f"127.0.0.1:{port}"],
+                allowed_hosts=[urlsplit(origin).netloc, f"127.0.0.1:{port}", f"{host}:{port}"],
                 allowed_origins=[origin, "https://gemini.google.com"],
             ),
         )
@@ -153,7 +153,7 @@ def build_app(
                 validate_token_resource=True,
             ),
             transport_security=TransportSecuritySettings(
-                allowed_hosts=[urlsplit(origin).netloc, f"127.0.0.1:{port}"],
+                allowed_hosts=[urlsplit(origin).netloc, f"127.0.0.1:{port}", f"{host}:{port}"],
                 allowed_origins=[origin, "https://gemini.google.com"],
             ),
         )
@@ -239,14 +239,14 @@ def build_app(
 
 def server(
     state, port, origin, *, power=False, plugins=None, nonce, auth_mode="oauth", secret_token=None,
-    approval_wait=None,
+    approval_wait=None, host="127.0.0.1",
 ):
     reap_dead_dirs(state / ".runs")
     app = build_app(
         state, port, origin, power=power, plugins=plugins, nonce=nonce,
-        auth_mode=auth_mode, secret_token=secret_token, approval_wait=approval_wait,
+        auth_mode=auth_mode, secret_token=secret_token, approval_wait=approval_wait, host=host,
     )
     return uvicorn.Server(uvicorn.Config(
-        app, host="127.0.0.1", port=port, access_log=False,
+        app, host=host, port=port, access_log=False,
         proxy_headers=False, timeout_graceful_shutdown=3,
     ))
