@@ -299,37 +299,99 @@ export function mountSidebarPins() {
     shadow.append(style);
   }
 
-  function ensureHosts(row) {
-    const scroll = findScrollContainer(row) || row.parentElement;
-    const parent = scroll?.parentElement;
-    if (!scroll || !parent) return false;
+  // 会话列表上方的分组标题 / 筛选条文案（Gemini 各语言版本）
+  const GROUP_LABEL_RE = /^(all|全部|所有|最近|最近的对话|recent|recent chats|chats?|conversations?|对话|聊天历史|すべて|alle|todos)$/i;
 
-    if (!state.pinnedHost || !state.pinnedHost.isConnected) {
-      const host = doc.createElement("div");
-      host.setAttribute(`data-${NS}`, "pinned");
+  // 置顶块要"贴着列表上沿"，而不是侧栏最顶部：
+  // 优先插在列表上方最近的分组标题/筛选条（All / 最近 / Recent…）之前；找不到就插在第一组会话行之前。
+  function resolveMount(scroller, row) {
+    const scrollerRect = scroller.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    let labelHost = null;
+    let labelTop = Infinity;
+    for (const el of scroller.querySelectorAll("span, div, button, p, h2, h3")) {
+      if (el.closest(`[data-${NS}]`)) continue;
+      const text = (el.textContent || "").trim();
+      if (!text || text.length > 24) continue;
+      if (!GROUP_LABEL_RE.test(text)) continue;
+      if (el.querySelector('a[href*="/app/"]')) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 8 || rect.height < 8) continue;
+      if (rect.top + rect.height / 2 >= rowRect.top) continue;
+      if (rect.top < scrollerRect.top - 2) continue;
+      // 取最靠上的那个标题（如 All 筛选条），置顶块插在它上方、"New chat/搜索" 下方
+      if (rect.top < labelTop) {
+        labelTop = rect.top;
+        labelHost = el;
+      }
+    }
+    let before = null;
+    if (labelHost) {
+      // 标题可能是个 chip，插到它所在整条（scroller 的直接子级）之前才不会被塞进 chip 行里
+      let node = labelHost;
+      while (node.parentElement && node.parentElement !== scroller) node = node.parentElement;
+      if (node.parentElement === scroller) before = node;
+    }
+    if (!before) {
+      let container = row;
+      while (container.parentElement && container.parentElement !== scroller) container = container.parentElement;
+      if (container.parentElement === scroller) before = container;
+    }
+    return before;
+  }
+
+  function ensureHost(kind, parent, before) {
+    let host = kind === "pinned" ? state.pinnedHost : state.archiveHost;
+    if (host?.isConnected && host.parentElement === parent && host.nextSibling === (before || null)) return host;
+    if (!host) {
+      host = doc.createElement("div");
+      host.setAttribute(`data-${NS}`, kind);
       const shadow = host.attachShadow({ mode: "open" });
       ensureStyle(shadow);
       const wrap = doc.createElement("div");
       wrap.className = "wrap";
       shadow.append(wrap);
-      parent.insertBefore(host, scroll);
-      state.pinnedHost = host;
       wrap.addEventListener("click", onHostClick);
       wrap.addEventListener("keydown", onHostKeydown);
     }
-    if (!state.archiveHost || !state.archiveHost.isConnected) {
-      const host = doc.createElement("div");
-      host.setAttribute(`data-${NS}`, "archive");
-      const shadow = host.attachShadow({ mode: "open" });
-      ensureStyle(shadow);
-      const wrap = doc.createElement("div");
-      wrap.className = "wrap";
-      shadow.append(wrap);
-      parent.insertBefore(host, scroll.nextSibling);
-      state.archiveHost = host;
-      wrap.addEventListener("click", onHostClick);
-      wrap.addEventListener("keydown", onHostKeydown);
+    try {
+      parent.insertBefore(host, before || null);
+    } catch {
+      return host;
     }
+    if (kind === "pinned") state.pinnedHost = host;
+    else state.archiveHost = host;
+    return host;
+  }
+
+  function resolveScroller(row) {
+    const scrollable = findScrollContainer(row);
+    if (scrollable) return scrollable;
+    // 列表没到滚动高度时，退到"行容器"的上一层（通常才是含 All 标签/最近标题的列表区）
+    const rowsParent = row.parentElement;
+    const up = rowsParent?.parentElement;
+    if (!up || up === doc.body || up === doc.documentElement) return rowsParent;
+    return up.childElementCount > 1 ? up : rowsParent;
+  }
+
+  function ensureHosts(row) {
+    const scroller = resolveScroller(row) || row.parentElement;
+    if (!scroller) return false;
+    const cs = getComputedStyle(row);
+    let parent = scroller;
+    let before = null;
+    if (cs.position === "absolute" || cs.position === "fixed") {
+      // 虚拟滚动/绝对定位的行：不敢往滚动容器里塞，退回旧策略（整块插在容器外）
+      parent = scroller.parentElement;
+      before = scroller;
+    } else {
+      before = resolveMount(scroller, row);
+    }
+    if (!parent) return false;
+
+    ensureHost("pinned", parent, before);
+    if (parent === scroller) ensureHost("archive", scroller, null);
+    else ensureHost("archive", parent, scroller.nextSibling);
     return Boolean(state.pinnedHost?.isConnected && state.archiveHost?.isConnected);
   }
 
