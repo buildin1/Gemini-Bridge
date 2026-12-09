@@ -9750,7 +9750,10 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
             ? `$${sessionUsd.toFixed(3)}`
             : "$0";
       const sessionTokens = (costs?.session?.in_tokens || 0) + (costs?.session?.out_tokens || 0);
-      const compactNum = (n) => n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
+      const accountTokens = (costs?.account?.in_tokens || 0) + (costs?.account?.out_tokens || 0);
+      const compactNum = (n) => n >= 1_000_000
+        ? `${(n / 1_000_000).toFixed(1)}M`
+        : n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
       const title = usage?.error
         ? `${tr("overlay.usageError")}: ${usage.error}`
         : fivePct == null && weekPct == null
@@ -9783,6 +9786,22 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
             title: `${sessionTokens} ${tr("overlay.usageTokens")}`,
             text: costText,
           }),
+          el("span", { class: "gb-usage-sep", text: "·" }),
+          el("span", {
+            class: "gb-usage-seg",
+            title: `${sessionTokens} ${tr("overlay.usageTokens")}`,
+          }, [
+            el("span", { class: "gb-usage-seg-label", text: tr("overlay.usageSessionTok") }),
+            el("span", { text: compactNum(sessionTokens) }),
+          ]),
+          el("span", { class: "gb-usage-sep", text: "/" }),
+          el("span", {
+            class: "gb-usage-seg",
+            title: `${accountTokens} ${tr("overlay.usageTokens")}`,
+          }, [
+            el("span", { class: "gb-usage-seg-label", text: tr("overlay.usageAccountTok") }),
+            el("span", { text: compactNum(accountTokens) }),
+          ]),
         ]
       );
       usagePill.addEventListener("click", (ev) => {

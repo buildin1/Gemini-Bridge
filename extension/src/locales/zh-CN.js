@@ -821,4 +821,6 @@ export default Object.freeze({
   "overlay.usageTokens": "token",
   "overlay.usageSessionCost": "本会话调用/token/等值",
   "overlay.usageAccountCost": "本账号调用/token/等值",
+  "overlay.usageSessionTok": "会话",
+  "overlay.usageAccountTok": "账号",
 });

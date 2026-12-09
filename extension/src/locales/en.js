@@ -821,4 +821,6 @@ export default Object.freeze({
   "overlay.usageTokens": "tokens",
   "overlay.usageSessionCost": "This session calls/tokens/equiv",
   "overlay.usageAccountCost": "This account calls/tokens/equiv",
+  "overlay.usageSessionTok": "session",
+  "overlay.usageAccountTok": "account",
 });
