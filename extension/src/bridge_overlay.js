@@ -1786,10 +1786,8 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   );
   position: relative;
   isolation: isolate;
-  /* 浮岛左右各外扩 32px：中间的文件操作标签和右侧统计都不再被挤掉 */
-  width: calc(100% + 64px);
-  margin-left: -32px;
-  margin-right: -32px;
+  /* 浮岛与输入框齐平：主岛铺满整条，副岛在下方居中 */
+  width: 100%;
   max-width: calc(100vw - 24px);
   border-radius: 999px;
   padding: 1.5px;
@@ -1945,6 +1943,7 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 .gb-bar {
   position: relative;
   display: flex;
+  width: 100%;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
