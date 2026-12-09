@@ -15,7 +15,6 @@ const NS = "gbpin";
 const STORAGE_KEY = "gemini_bridge_chat_pins_v1";
 const LANG_KEY = "gemini_bridge_ui_lang_v1";
 const ARCHIVE_OPEN_KEY = "gemini_bridge_chat_archive_open_v1";
-const LIST_COLLAPSE_KEY = "gemini_bridge_chat_list_collapsed_v1";
 const CHAT_PATH_RE = /^\/(?:u\/\d+\/)?app\/[\w-]+$/;
 const DEBOUNCE_MS = 220;
 const MAX_ROWS = 240;
@@ -62,7 +61,6 @@ const CSS = `
   /* 归档是独立于 All 列表的区块：与置顶块之间留分隔线，不混进会话列表 */
   :host([data-gbpin="archive"]) { margin-top: 6px; padding-top: 4px; border-top: 1px solid rgba(0,0,0,.10); }
   :host([data-gbpin="archive"][data-theme="dark"]) { border-top-color: rgba(255,255,255,.14); }
-  :host([data-gbpin="toggle"]) { margin-top: 2px; }
   * { box-sizing: border-box; }
   .wrap {
     --fg: #1f1f1f;
@@ -122,13 +120,6 @@ const CSS = `
   .icon-btn svg { width: 14px; height: 14px; }
   .icon-btn.on { color: var(--accent); }
   .empty { padding: 4px 8px 8px; color: var(--fg-dim); font-size: 12px; }
-  .toggle-btn {
-    display: flex; align-items: center; gap: 6px; width: 100%;
-    padding: 5px 8px; border: 0; border-radius: 8px; background: none;
-    color: var(--fg-dim); font: inherit; font-size: 12px; cursor: pointer; text-align: left;
-  }
-  .toggle-btn:hover, .toggle-btn:focus-visible { background: var(--bg-hover); color: var(--fg); outline: none; }
-  .toggle-btn .caret { display: inline-flex; opacity: .85; }
   .pinned-mark { flex: 0 0 auto; color: var(--accent); display: inline-flex; }
   .pinned-mark svg { width: 12px; height: 12px; }
 
@@ -183,7 +174,6 @@ export function mountSidebarPins() {
     slice: { pins: {}, archives: {}, titles: {} },
     pinnedHost: null,
     archiveHost: null,
-    toggleHost: null,
     chipHost: null,
     chipRow: null,
     chipPath: null,
@@ -193,7 +183,6 @@ export function mountSidebarPins() {
     hiddenByUs: new Map(), // path -> row（我们自己隐藏的行，取消置顶/归档时要还原）
     boundRows: new WeakSet(),
     archOpen: false,
-    listCollapsed: false,
     scroller: null,
     theme: "light",
     timer: null,
@@ -201,7 +190,6 @@ export function mountSidebarPins() {
     pendingRescan: false,
     pinnedHtml: "",
     archiveHtml: "",
-    toggleHtml: "",
     zeroStreak: 0,
   };
 
@@ -220,7 +208,6 @@ export function mountSidebarPins() {
     const pref = normalizeLangPref(await storageGet(LANG_KEY, "auto"));
     langOverride = pref === "auto" ? detectBrowserLang() : pref;
     state.archOpen = Boolean(await storageGet(ARCHIVE_OPEN_KEY, false));
-    state.listCollapsed = Boolean(await storageGet(LIST_COLLAPSE_KEY, false));
     const all = await storageGet(STORAGE_KEY, {});
     state.accountKey = currentAccountKey();
     state.slice = normalizeSlice(all?.[state.accountKey]);
@@ -356,7 +343,7 @@ export function mountSidebarPins() {
   }
 
   function ensureHostEl(kind, parent) {
-    let host = kind === "pinned" ? state.pinnedHost : kind === "archive" ? state.archiveHost : state.toggleHost;
+    let host = kind === "pinned" ? state.pinnedHost : state.archiveHost;
     if (host?.isConnected && host.parentElement === parent) return host;
     if (!host) {
       host = doc.createElement("div");
@@ -371,7 +358,6 @@ export function mountSidebarPins() {
     }
     if (kind === "pinned") state.pinnedHost = host;
     else if (kind === "archive") state.archiveHost = host;
-    else state.toggleHost = host;
     return host;
   }
 
@@ -380,23 +366,18 @@ export function mountSidebarPins() {
   function ensureTopHosts(parent, before) {
     const pinned = ensureHostEl("pinned", parent);
     const archive = ensureHostEl("archive", parent);
-    const toggle = ensureHostEl("toggle", parent);
     const anchor = before || null;
-    const inOrder =
-      pinned.parentElement === parent &&
-      pinned.nextElementSibling === archive &&
-      archive.nextElementSibling === toggle;
+    const inOrder = pinned.parentElement === parent && pinned.nextElementSibling === archive;
     const beforeAnchor = !anchor || Boolean(pinned.compareDocumentPosition(anchor) & 4 /* FOLLOWING */);
     if (!inOrder || !beforeAnchor) {
       try {
         parent.insertBefore(pinned, anchor);
         parent.insertBefore(archive, anchor);
-        parent.insertBefore(toggle, anchor);
       } catch {
         /* 宿主页结构可能正在重渲染，下一轮再试 */
       }
     }
-    return Boolean(state.pinnedHost?.isConnected && state.archiveHost?.isConnected && state.toggleHost?.isConnected);
+    return Boolean(state.pinnedHost?.isConnected && state.archiveHost?.isConnected);
   }
 
   function resolveScroller(row) {
@@ -421,81 +402,25 @@ export function mountSidebarPins() {
     return node.parentElement === scroller ? node : null;
   }
 
-  // 找"离会话行最近"的那个分组标题（通常是"最近"/"Recent"），把收起开关挂到它右侧
-  function findNearestHeader(scroller, row) {
-    const rowRect = row.getBoundingClientRect();
-    const scrollerRect = scroller.getBoundingClientRect();
-    const rowHidden = rowRect.height < 2;
-    let best = null;
-    let bestTop = -Infinity;
-    for (const el of scroller.querySelectorAll("span, div, button, p, h2, h3")) {
-      if (el.closest(`[data-${NS}]`)) continue;
-      if (el.hasAttribute(`data-${NS}-toggle`)) continue;
-      const text = (el.textContent || "").trim();
-      if (!text || text.length > 24) continue;
-      if (!GROUP_LABEL_RE.test(text)) continue;
-      if (el.querySelector('a[href*="/app/"]')) continue;
-      const rect = el.getBoundingClientRect();
-      if (rect.width < 8 || rect.height < 8) continue;
-      if (rect.top + rect.height / 2 < scrollerRect.top - 2) continue;
-      if (!rowHidden && rect.top + rect.height / 2 >= rowRect.top) continue;
-      if (rect.top > bestTop) {
-        bestTop = rect.top;
-        best = el;
-      }
-    }
-    return best;
-  }
-
-  // 收起 = 隐藏整个会话行容器（不碰行本身）。Gemini 会重渲染/回收行，
-  // 逐行打标记不可靠：标记一丢，展开后行就永远回不来。
-  // 关键：隐藏前必须把我们的三个区块移出该容器，否则会跟着一起被藏掉。
-  function syncCollapse(scroller, row) {
-    if (!scroller || !row) return;
-    // 清理旧版逐行隐藏的残留
-    for (const el of scroller.querySelectorAll("[data-gbp-collapsed-row]")) {
+  // Gemini 原生的 All/最近 已经能收起会话，不再自行隐藏任何东西。
+  // 只负责清理旧版本残留的隐藏标记和注入节点，让用户恢复原状。
+  function cleanupLegacyCollapse() {
+    for (const el of doc.querySelectorAll("[data-gbp-collapsed-row]")) {
       el.style.display = el.getAttribute("data-gbp-prev-display") || "";
       el.removeAttribute("data-gbp-collapsed-row");
       el.removeAttribute("data-gbp-prev-display");
     }
-    const container = rowsContainer(scroller, row);
-    if (!container) return;
-    const hosts = [state.pinnedHost, state.archiveHost, state.toggleHost].filter(Boolean);
-    if (state.listCollapsed) {
-      for (const host of hosts) {
-        if (container.contains(host)) container.parentElement.insertBefore(host, container);
-      }
-      if (container.getAttribute("data-gbp-collapsed") !== "1") {
-        container.setAttribute("data-gbp-prev-display", container.style.display || "");
-        container.setAttribute("data-gbp-collapsed", "1");
-        container.style.display = "none";
-      }
-    } else if (container.getAttribute("data-gbp-collapsed") === "1") {
-      container.style.display = container.getAttribute("data-gbp-prev-display") || "";
-      container.removeAttribute("data-gbp-collapsed");
-      container.removeAttribute("data-gbp-prev-display");
+    for (const el of doc.querySelectorAll("[data-gbp-collapsed]")) {
+      el.style.display = el.getAttribute("data-gbp-prev-display") || "";
+      el.removeAttribute("data-gbp-collapsed");
+      el.removeAttribute("data-gbp-prev-display");
     }
-  }
-
-  const CHEVRON_SVG =
-    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
-
-  // 旧版本把箭头注入了 Gemini 原生的 All/最近 标题行，会挤占原生布局，
-  // 且 Gemini 重渲染后容易错位。这里彻底清理，改由独立区块承载开关。
-  function cleanupLegacyToggle() {
     for (const btn of doc.querySelectorAll(`[data-${NS}-toggle]`)) btn.remove();
     for (const header of doc.querySelectorAll("[data-gbp-flex]")) {
       header.style.display = header.getAttribute("data-gbp-flex") || "";
       header.style.alignItems = "";
       header.removeAttribute("data-gbp-flex");
     }
-  }
-
-  function toggleListCollapse() {
-    state.listCollapsed = !state.listCollapsed;
-    storageSet(LIST_COLLAPSE_KEY, state.listCollapsed);
-    hideChips();
-    apply();
   }
 
   function ensureHosts(row) {
@@ -651,11 +576,6 @@ export function mountSidebarPins() {
       apply();
       return;
     }
-    if (act === "toggle-list") {
-      event.preventDefault();
-      toggleListCollapse();
-      return;
-    }
     const item = target.closest?.("[data-path]");
     const path = item?.dataset.path;
     if (!path) return;
@@ -755,18 +675,6 @@ export function mountSidebarPins() {
     </div>`;
   }
 
-  function renderToggleHtml(count) {
-    const collapsed = state.listCollapsed;
-    const label = collapsed ? L("pins.expandList") : L("pins.collapseList");
-    const text = collapsed && count ? `${label}（${count}）` : label;
-    return `<div class="sec toggle-sec">
-      <button class="toggle-btn" data-act="toggle-list" type="button" title="${escapeHtml(text)}" aria-label="${escapeHtml(text)}">
-        <span class="caret" style="transform:${collapsed ? "none" : "rotate(180deg)"}">${CHEVRON_SVG}</span>
-        <span>${escapeHtml(text)}</span>
-      </button>
-    </div>`;
-  }
-
   function syncHost(host, html, kind) {
     if (!host?.shadowRoot) return;
     const wrap = host.shadowRoot.querySelector(".wrap");
@@ -776,7 +684,7 @@ export function mountSidebarPins() {
     if (wrap.dataset.theme !== theme) wrap.dataset.theme = theme;
     if (kind === "archive" && host.dataset.theme !== theme) host.dataset.theme = theme;
     if (kind === "archive" && wrap.dataset.archOpen !== open) wrap.dataset.archOpen = open;
-    const cacheKey = kind === "pinned" ? "pinnedHtml" : kind === "archive" ? "archiveHtml" : "toggleHtml";
+    const cacheKey = kind === "pinned" ? "pinnedHtml" : "archiveHtml";
     if (state[cacheKey] !== html) {
       wrap.innerHTML = html;
       state[cacheKey] = html;
@@ -804,9 +712,7 @@ export function mountSidebarPins() {
 
     state.theme = detectTheme();
     const rows = collectRows();
-    const firstRowForCollapse = rows.values().next().value;
-    const scrollerForCollapse = resolveScroller(firstRowForCollapse?.row);
-    syncCollapse(scrollerForCollapse, firstRowForCollapse?.row);
+    cleanupLegacyCollapse();
     state.rowCache = new Map();
     state.rowToPath = new WeakMap();
     let dirtyTitles = false;
@@ -860,12 +766,10 @@ export function mountSidebarPins() {
       return;
     }
     state.zeroStreak = 0;
-    cleanupLegacyToggle();
     if (!ensureHosts(firstRow.row)) return;
 
     syncHost(state.pinnedHost, renderPinnedHtml(), "pinned");
     syncHost(state.archiveHost, renderArchiveHtml(), "archive");
-    syncHost(state.toggleHost, renderToggleHtml(rows.size), "toggle");
   }
 
   function schedule() {
