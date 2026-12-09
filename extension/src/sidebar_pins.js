@@ -447,31 +447,33 @@ export function mountSidebarPins() {
     return best;
   }
 
-  // 收起时逐行隐藏原生会话行，而不是隐藏它们的容器。
-  // 真机上发现置顶/归档块可能被 Gemini 塞进同一个容器里，整块 display:none
-  // 会把我们自己的区块一起藏掉；逐行隐藏则无论如何都不会波及它们。
-  function syncCollapse(rows, scroller) {
-    for (const info of rows.values()) {
-      const row = info.row;
-      if (state.listCollapsed) {
-        if (row.getAttribute("data-gbp-collapsed-row") !== "1") {
-          row.setAttribute("data-gbp-prev-display", row.style.display || "");
-          row.setAttribute("data-gbp-collapsed-row", "1");
-          row.style.display = "none";
-        }
-      } else if (row.getAttribute("data-gbp-collapsed-row") === "1") {
-        row.style.display = row.getAttribute("data-gbp-prev-display") || "";
-        row.removeAttribute("data-gbp-collapsed-row");
-        row.removeAttribute("data-gbp-prev-display");
-      }
+  // 收起 = 隐藏整个会话行容器（不碰行本身）。Gemini 会重渲染/回收行，
+  // 逐行打标记不可靠：标记一丢，展开后行就永远回不来。
+  // 关键：隐藏前必须把我们的三个区块移出该容器，否则会跟着一起被藏掉。
+  function syncCollapse(scroller, row) {
+    if (!scroller || !row) return;
+    // 清理旧版逐行隐藏的残留
+    for (const el of scroller.querySelectorAll("[data-gbp-collapsed-row]")) {
+      el.style.display = el.getAttribute("data-gbp-prev-display") || "";
+      el.removeAttribute("data-gbp-collapsed-row");
+      el.removeAttribute("data-gbp-prev-display");
     }
-    // 清掉旧版本留下的整块隐藏，避免升级后残留
-    if (scroller) {
-      for (const container of scroller.querySelectorAll("[data-gbp-collapsed]")) {
-        container.style.display = container.getAttribute("data-gbp-prev-display") || "";
-        container.removeAttribute("data-gbp-collapsed");
-        container.removeAttribute("data-gbp-prev-display");
+    const container = rowsContainer(scroller, row);
+    if (!container) return;
+    const hosts = [state.pinnedHost, state.archiveHost, state.toggleHost].filter(Boolean);
+    if (state.listCollapsed) {
+      for (const host of hosts) {
+        if (container.contains(host)) container.parentElement.insertBefore(host, container);
       }
+      if (container.getAttribute("data-gbp-collapsed") !== "1") {
+        container.setAttribute("data-gbp-prev-display", container.style.display || "");
+        container.setAttribute("data-gbp-collapsed", "1");
+        container.style.display = "none";
+      }
+    } else if (container.getAttribute("data-gbp-collapsed") === "1") {
+      container.style.display = container.getAttribute("data-gbp-prev-display") || "";
+      container.removeAttribute("data-gbp-collapsed");
+      container.removeAttribute("data-gbp-prev-display");
     }
   }
 
@@ -508,6 +510,10 @@ export function mountSidebarPins() {
       before = scroller;
     } else {
       before = resolveMount(scroller, row);
+      // 收起目标是"会话行容器"：若锚点在它内部，就把三个区块挂到容器外面，
+      // 这样容器被隐藏时它们仍然可见（fork.17 的真机 bug 根源）。
+      const container = rowsContainer(scroller, row);
+      if (container && container !== scroller && container.contains(before)) before = container;
     }
     if (!parent) return false;
     return ensureTopHosts(parent, before);
@@ -798,8 +804,9 @@ export function mountSidebarPins() {
 
     state.theme = detectTheme();
     const rows = collectRows();
-    const scrollerForCollapse = resolveScroller(rows.values().next().value?.row);
-    syncCollapse(rows, scrollerForCollapse);
+    const firstRowForCollapse = rows.values().next().value;
+    const scrollerForCollapse = resolveScroller(firstRowForCollapse?.row);
+    syncCollapse(scrollerForCollapse, firstRowForCollapse?.row);
     state.rowCache = new Map();
     state.rowToPath = new WeakMap();
     let dirtyTitles = false;
