@@ -2276,11 +2276,11 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 .gb-usage-pill:hover { color: var(--ink); border-color: var(--border-strong); }
 .gb-subisland {
   display: inline-flex; align-items: center; justify-content: center;
-  gap: 8px; height: 20px; padding: 0 12px;
-  border-radius: 999px; border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--muted) 48%, transparent);
-  color: var(--ink-sec); font-size: 10px; font-weight: 500;
-  white-space: nowrap; user-select: none; opacity: .92;
+  gap: 8px; height: 22px; padding: 0 14px;
+  border-radius: 999px; border: 1px solid var(--border-strong);
+  background: var(--bg-elev);
+  color: var(--ink-sec); font-size: 11px; font-weight: 500;
+  white-space: nowrap; user-select: none; opacity: 1;
   max-width: 100%; overflow: hidden;
   transition: opacity 200ms ease;
 }
@@ -2300,6 +2300,10 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 .gb-usage-pill[data-level="high"] .gb-usage-dot { background: var(--danger); }
 .gb-usage-pill[data-level="unknown"] .gb-usage-dot { background: var(--ink-muted); }
 .gb-usage-sep { color: var(--ink-muted); opacity: .55; font-weight: 400; }
+.gb-group-sep {
+  width: 1px; height: 14px; flex: none; margin: 0 5px;
+  background: var(--border-strong); opacity: .8;
+}
 .gb-usage-cost { color: var(--cobalt); font-weight: 560; }
 
 .gb-island-sep {
@@ -9890,7 +9894,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           }
         });
       }
-      midExtras.push(usagePill);
+      midExtras.push(usagePill, el("span", { class: "gb-group-sep", "aria-hidden": "true" }));
     }
     if (mcpSignal.active && mcpSignal.label) {
       const livePill = el(
@@ -10348,13 +10352,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       shellChildren.push(haloWrap, ringWrap);
     }
     shellChildren.push(barNode);
-    if (meterPill) {
-      if (visualIsland) {
-        shellChildren.push(meterPill);
-      } else {
-        midExtras.push(meterPill);
-      }
-    }
+    // 聊天页与首页都固定把计量副岛挂在主岛下方
+    if (meterPill) shellChildren.push(meterPill);
 
     const shell = el(
       "div",
