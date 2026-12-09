@@ -6495,6 +6495,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     return Math.round(Math.min(Math.max(natural, minW), maxWidth));
   }
 
+  // 顶部/主岛宽度必须同时容纳计量副岛，否则副岛会被宿主宽度裁掉
+  function measureBottomWidth(maxWidth, forceCompact = false) {
+    const barWidth = measureIslandWidth(maxWidth, forceCompact);
+    const sub = bottomRoot.querySelector(".gb-subisland");
+    const subWidth = sub ? Math.ceil(sub.scrollWidth || sub.getBoundingClientRect().width) : 0;
+    return Math.round(Math.min(Math.max(barWidth, subWidth + 8), maxWidth));
+  }
+
   function cancelShuttle() {
     if (shuttleState.rafId) {
       cancelAnimationFrame(shuttleState.rafId);
@@ -6541,7 +6549,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         }
       }
       const wantCompact = !state.islandExpanded && !hasUrgentIslandActivityNow();
-      const barWidth = measureIslandWidth(maxW, wantCompact);
+      const barWidth = measureBottomWidth(maxW, wantCompact);
       const barLeft = Math.round(Math.max(12, Math.min(centerX - barWidth / 2, vw - barWidth - 12)));
       return { cx: barLeft + barWidth / 2, top: 14, width: barWidth, pillSettled: true };
     }
@@ -6986,7 +6994,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           renderBottom(true);
         }
         if (isHomeMode) {
-          barWidth = measureIslandWidth(pillWidth);
+          barWidth = measureBottomWidth(pillWidth);
           barLeft = Math.round(Math.max(12, Math.min(centerX - barWidth / 2, vw - barWidth - 12)));
           bottomTop = 14;
         } else {
@@ -7058,7 +7066,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         }
         if (homeUrl) {
           // 首页刚刷新且输入胶囊尚未挂载时：直接一步就位顶部灵动岛，彻底消除闪底再跳上
-          const barWidth = measureIslandWidth(Math.min(680, vw - 28));
+          const barWidth = measureBottomWidth(Math.min(680, vw - 28));
           const barLeft = Math.round(Math.max(12, Math.min(centerX - barWidth / 2, vw - barWidth - 12)));
           applyBottomRestStyle({
             left: barLeft,
