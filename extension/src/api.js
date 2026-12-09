@@ -182,6 +182,9 @@ export const setSessionMode = (cid, path, mode) =>
 export const reportUsage = (cid, fiveH, weekly, resetsFive, resetsWeekly) =>
   request("usage.snapshot", { cid, fiveH, weekly, resetsFive, resetsWeekly });
 
+export const queryUsage = (cid, path) =>
+  request("usage.query", { cid, path });
+
 export const setLanguage = (lang) =>
   request("prefs.setLanguage", { lang: String(lang ?? "auto") });
 

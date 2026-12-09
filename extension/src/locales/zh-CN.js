@@ -818,4 +818,7 @@ export default Object.freeze({
   "overlay.usageFetchFailed": "用量读取失败",
   "overlay.usageNoData": "该账号暂无用量数据",
   "overlay.usageSignatureExpired": "用量接口签名已失效",
+  "overlay.usageTokens": "token",
+  "overlay.usageSessionCost": "本会话调用/token/等值",
+  "overlay.usageAccountCost": "本账号调用/token/等值",
 });

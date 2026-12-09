@@ -5034,6 +5034,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     dismissedUpdateVersion: "",
     accountConnections: {}, // Google 账号(/u/N) -> 选中的连接 id，避免多账号并行串号
     usage: null, // 当前账号的用量快照：{ fiveHour, weekly, tier, refreshedAt, resetsAt, error }
+    usageCosts: null, // 用量计费汇总：{ account:{calls,in_tokens,out_tokens,usd}, session:{...} }
     toast: null,
   };
 
@@ -5110,11 +5111,26 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     return usageInFlight;
   }
 
+  function fetchUsageCosts() {
+    if (typeof transport.queryUsage !== "function" || !state.selectedConnectionId) return;
+    Promise.resolve(transport.queryUsage(state.selectedConnectionId, location.pathname || "/"))
+      .then((summary) => {
+        if (destroyed || !summary) return;
+        state.usageCosts = summary;
+        renderBottom();
+      })
+      .catch(() => {});
+  }
+
   function startUsagePolling() {
     if (usageTimer) return;
     fetchUsage();
+    fetchUsageCosts();
     usageTimer = setInterval(() => {
-      if (!document.hidden) fetchUsage();
+      if (!document.hidden) {
+        fetchUsage();
+        fetchUsageCosts();
+      }
     }, USAGE_TTL_MS);
   }
 
@@ -9734,11 +9750,18 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         if (Number.isNaN(d.getTime())) return "";
         return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(d);
       };
+      const costs = state.usageCosts;
+      const fmtCost = (s) => s
+        ? `${s.calls} · ${tr("overlay.usageTokens")} ${(s.in_tokens || 0) + (s.out_tokens || 0)} · $${(s.usd || 0).toFixed(4)}`
+        : "0";
+      const costLines = costs
+        ? `\n${tr("overlay.usageSessionCost")}: ${fmtCost(costs.session)}\n${tr("overlay.usageAccountCost")}: ${fmtCost(costs.account)}`
+        : "";
       const title = usage?.error
         ? `${tr("overlay.usageError")}: ${usage.error}`
         : fivePct == null && weekPct == null
           ? tr("overlay.usageLoading")
-          : `${tr("overlay.usage5h")}: ${fivePct ?? "?"}% · ${tr("overlay.usageWeekly")}: ${weekPct ?? "?"}%\n${tr("overlay.usageUpdated")}: ${usage?.refreshedAt ? new Date(usage.refreshedAt).toLocaleTimeString() : "-"}`;
+          : `${tr("overlay.usage5h")}: ${fivePct ?? "?"}% · ${tr("overlay.usageWeekly")}: ${weekPct ?? "?"}%\n${tr("overlay.usageUpdated")}: ${usage?.refreshedAt ? new Date(usage.refreshedAt).toLocaleTimeString() : "-"}${costLines}`;
       const usagePill = el(
         "span",
         {
@@ -10595,6 +10618,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       }
       if (destroyed) return;
       syncPolicySelection(resetDraft);
+      fetchUsageCosts();
       ensureRunningPoll();
     } catch (error) {
       if (destroyed) return;

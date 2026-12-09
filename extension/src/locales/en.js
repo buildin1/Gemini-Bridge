@@ -818,4 +818,7 @@ export default Object.freeze({
   "overlay.usageFetchFailed": "Usage fetch failed",
   "overlay.usageNoData": "No usage data for this account",
   "overlay.usageSignatureExpired": "Usage endpoint signature expired",
+  "overlay.usageTokens": "tokens",
+  "overlay.usageSessionCost": "This session calls/tokens/equiv",
+  "overlay.usageAccountCost": "This account calls/tokens/equiv",
 });

@@ -372,6 +372,27 @@ class Store(NoteRouting):
             })
         return result
 
+    def usage_summary(self, cid, chat_path=None):
+        """Compact totals for the island tooltip: account-wide and per-session."""
+        with self.tx() as db:
+            def total(where, params):
+                r = db.execute(
+                    "SELECT COALESCE(SUM(calls),0) AS calls, COALESCE(SUM(in_tokens),0) AS in_tokens, "
+                    "COALESCE(SUM(out_tokens),0) AS out_tokens, COALESCE(SUM(usd),0) AS usd "
+                    "FROM (SELECT COUNT(*) AS calls, SUM(in_tokens) AS in_tokens, "
+                    "SUM(out_tokens) AS out_tokens, SUM(usd) AS usd FROM usage_ledger WHERE " + where + ")",
+                    params,
+                ).fetchone()
+                return {
+                    "calls": r["calls"], "in_tokens": r["in_tokens"],
+                    "out_tokens": r["out_tokens"], "usd": round(r["usd"], 4),
+                }
+            account = total("cid=?", (cid,))
+            session = total("cid=? AND chat_path=?", (cid, chat_path)) if chat_path else {
+                "calls": 0, "in_tokens": 0, "out_tokens": 0, "usd": 0.0,
+            }
+            return {"account": account, "session": session}
+
     def register_catalog(self, instance, config, links):
         with self.tx() as db:
             # A previous server could have exited during an invocation.

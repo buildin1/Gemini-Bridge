@@ -106,6 +106,7 @@ def dispatch(request, directory=None):
             "session.mode": {"cid", "path", "mode"},
             "prefs.setLanguage": {"lang"},
             "usage.snapshot": {"cid"},
+            "usage.query": {"cid"},
         }
         op = request.get("op")
         if not isinstance(op, str) or op not in fields:
@@ -120,6 +121,8 @@ def dispatch(request, directory=None):
             fields[op] |= set(request) & {"draftToken", "lookupOnly"}
         if op == "usage.snapshot":
             fields[op] |= set(request) & {"fiveH", "weekly", "resetsFive", "resetsWeekly"}
+        if op == "usage.query":
+            fields[op] |= set(request) & {"path"}
         if op == "approvals.list" and "cursor" in request:
             fields[op] = {"cursor"}
         if request.keys() != fields[op] | {"v", "op"}:
@@ -155,6 +158,8 @@ def dispatch(request, directory=None):
                 request.get("resetsFive"), request.get("resetsWeekly"),
             )
             data = {"ok": True}
+        elif op == "usage.query":
+            data = store.usage_summary(request["cid"], request.get("path"))
         elif op == "notes.enqueue":
             data = {"note": store.enqueue_note(request["text"], cid=request.get("cid", "*"),
                                                mode=request.get("mode", "note"), sender=request.get("from", "owner"),

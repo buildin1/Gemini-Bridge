@@ -17,6 +17,7 @@ import {
   setSessionMode,
   stopCall,
   reportUsage,
+  queryUsage,
 } from "./api.js";
 
 const ext = globalThis.browser ?? globalThis.chrome;
@@ -238,6 +239,8 @@ async function handleOperation(message, sender) {
       return setSessionMode(message.cid, message.path, message.mode);
     case "usage.snapshot":
       return reportUsage(message.cid, message.fiveH, message.weekly, message.resetsFive, message.resetsWeekly);
+    case "usage.query":
+      return queryUsage(message.cid, message.path);
     case "prefs.setLanguage":
       return setLanguage(message.lang);
     case "update.check":

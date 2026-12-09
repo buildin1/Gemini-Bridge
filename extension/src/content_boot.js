@@ -132,6 +132,7 @@
     setSessionMode: (cid, path, mode) => sendOp("session.mode", { cid, path, mode }),
     reportUsage: (cid, fiveH, weekly, resetsFive, resetsWeekly) =>
       sendOp("usage.snapshot", { cid, fiveH, weekly, resetsFive, resetsWeekly }),
+    queryUsage: (cid, path) => sendOp("usage.query", { cid, path }),
     checkUpdate: (force = false) => sendOp("update.check", { force: Boolean(force) }),
     getDismissedUpdateVersion: () => storageGetRaw(DISMISSED_UPDATE_KEY, "").then((v) => String(v ?? "").trim()),
     setDismissedUpdateVersion: (value) => storageSetRaw(DISMISSED_UPDATE_KEY, String(value ?? "").trim()),
