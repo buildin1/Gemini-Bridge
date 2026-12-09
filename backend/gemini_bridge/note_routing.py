@@ -88,14 +88,20 @@ class NoteRouting:
             token = None
             if scope == "session":
                 chat = db.execute(
-                    """SELECT cs.token FROM chat_sessions cs
-                       JOIN connections src ON src.id=cs.cid
-                       JOIN connections tgt ON tgt.id=?
-                       WHERE cs.chat_path=? AND tgt.label LIKE 'Gemini%'
-                         AND src.label LIKE 'Gemini%'
-                       LIMIT 1""",
-                    (cid, session_path),
+                    """SELECT token FROM chat_sessions JOIN current_links USING(cid)
+                       WHERE instance=? AND cid=? AND chat_path=?""",
+                    (self.note_instance, cid, session_path),
                 ).fetchone()
+                if not chat:
+                    chat = db.execute(
+                        """SELECT cs.token FROM chat_sessions cs
+                           JOIN connections src ON src.id=cs.cid
+                           JOIN connections tgt ON tgt.id=?
+                           WHERE cs.chat_path=? AND tgt.label LIKE 'Gemini%'
+                             AND src.label LIKE 'Gemini%'
+                           LIMIT 1""",
+                        (cid, session_path),
+                    ).fetchone()
                 if not chat:
                     raise Problem("not_found", self._text("note.session_not_linked"))
                 token = chat["token"]
@@ -157,15 +163,17 @@ class NoteRouting:
             return reply_id
 
     def _linked_session(self, db, cid, token):
-        # The session ticket may have been registered under a sibling Gemini
-        # OAuth link (same account, re-linked connection). The token is a
-        # globally unique credential, so accept it across Gemini links of the
-        # same origin; non-Gemini links stay isolated via the label filter.
+        # Prefer the original exact match: ticket under this connection, active.
+        if db.execute("""SELECT 1 FROM chat_sessions JOIN current_links USING(cid)
+                         WHERE instance=? AND cid=? AND token=?""",
+                      (self.note_instance, cid, token)).fetchone():
+            return True
+        # Fallback: the ticket may live under a sibling Gemini connection
+        # (multi-account / re-linked). Keep non-Gemini links isolated.
         return db.execute("""SELECT 1 FROM chat_sessions cs
                              JOIN connections src ON src.id=cs.cid
                              JOIN connections tgt ON tgt.id=?
-                             WHERE cs.token=? AND cs.cid LIKE 'link-%'
-                               AND src.label LIKE 'Gemini%' AND tgt.label LIKE 'Gemini%'
+                             WHERE cs.token=? AND src.label LIKE 'Gemini%' AND tgt.label LIKE 'Gemini%'
                              LIMIT 1""", (cid, token)).fetchone()
 
     def receive_reply(self, reply_id, text, sender="agent"):
