@@ -40,10 +40,15 @@ jobs:
       - name: Build extensions
         run: node extension/build.mjs
 
+      - name: Build source archive (includes backend fix)
+        run: |
+          git archive --format=tar.gz --prefix="Gemini-Bridge-${{ steps.ver.outputs.version }}/" \
+            -o dist/gemini-bridge-source.tar.gz HEAD
+
       - name: Compute checksums
         run: |
           cd dist
-          sha256sum gemini-bridge-chromium.zip gemini-bridge-firefox.zip > SHA256SUMS.txt
+          sha256sum gemini-bridge-chromium.zip gemini-bridge-firefox.zip gemini-bridge-source.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Resolve tag
@@ -75,6 +80,7 @@ jobs:
           gh release create "$TAG" \
             dist/gemini-bridge-chromium.zip \
             dist/gemini-bridge-firefox.zip \
+            dist/gemini-bridge-source.tar.gz \
             dist/SHA256SUMS.txt \
             --repo "${{ github.repository }}" \
             --title "Gemini Bridge $TAG" \
