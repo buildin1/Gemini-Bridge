@@ -2253,48 +2253,36 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 20px;
-  padding: 0 2px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 62%, transparent);
+  border: 1px solid var(--border);
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
-  font-size: 11.5px;
-  font-weight: 480;
+  font-size: 11px;
+  font-weight: 500;
   color: var(--ink-sec);
-  animation: gb-enter 160ms cubic-bezier(0.2, 0.85, 0.25, 1);
-}
-.gb-usage-pill:hover { color: var(--ink); }
-.gb-usage-key { color: var(--ink-muted); font-weight: 450; }
-.gb-usage-track {
-  display: inline-block;
-  width: 28px;
-  height: 3px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ink-muted) 30%, transparent);
-  overflow: hidden;
   flex: none;
 }
-.gb-usage-fill {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: var(--ok);
-  transition: width 0.3s ease;
-}
-.gb-usage-pill[data-level="mid"] .gb-usage-fill { background: var(--warn); }
-.gb-usage-pill[data-level="high"] .gb-usage-fill { background: var(--danger); }
-.gb-usage-pill[data-level="unknown"] .gb-usage-fill { background: var(--ink-muted); }
-.gb-usage-val { font-variant-numeric: tabular-nums; min-width: 24px; text-align: right; }
-.gb-usage-week {
-  color: var(--ink-muted);
-  font-weight: 450;
-  padding-left: 5px;
-  border-left: 1px solid var(--border-strong);
+.gb-usage-pill:hover { color: var(--ink); border-color: var(--border-strong); }
+.gb-usage-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-variant-numeric: tabular-nums;
 }
+.gb-usage-seg-label { color: var(--ink-muted); font-weight: 450; }
+.gb-usage-dot {
+  width: 6px; height: 6px; border-radius: 50%; flex: none;
+  background: var(--ok);
+}
+.gb-usage-pill[data-level="mid"] .gb-usage-dot { background: var(--warn); }
+.gb-usage-pill[data-level="high"] .gb-usage-dot { background: var(--danger); }
+.gb-usage-pill[data-level="unknown"] .gb-usage-dot { background: var(--ink-muted); }
+.gb-usage-sep { color: var(--ink-muted); opacity: .55; font-weight: 400; }
+.gb-usage-cost { color: var(--cobalt); font-weight: 560; }
 
 .gb-island-sep {
   display: none;
@@ -9752,17 +9740,22 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(d);
       };
       const costs = state.usageCosts;
-      const fmtCost = (s) => s
-        ? `${s.calls} · ${tr("overlay.usageTokens")} ${(s.in_tokens || 0) + (s.out_tokens || 0)} · $${(s.usd || 0).toFixed(4)}`
-        : "0";
-      const costLines = costs
-        ? `\n${tr("overlay.usageSessionCost")}: ${fmtCost(costs.session)}\n${tr("overlay.usageAccountCost")}: ${fmtCost(costs.account)}`
-        : "";
+      // 直接显示在岛上的会话费用：小额用美分，避免 0.0000 这种一坨数字
+      const sessionUsd = costs?.session?.usd || 0;
+      const costText = sessionUsd >= 1
+        ? `$${sessionUsd.toFixed(2)}`
+        : sessionUsd >= 0.01
+          ? `$${sessionUsd.toFixed(2)}`
+          : sessionUsd > 0
+            ? `$${sessionUsd.toFixed(3)}`
+            : "$0";
+      const sessionTokens = (costs?.session?.in_tokens || 0) + (costs?.session?.out_tokens || 0);
+      const compactNum = (n) => n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
       const title = usage?.error
         ? `${tr("overlay.usageError")}: ${usage.error}`
         : fivePct == null && weekPct == null
           ? tr("overlay.usageLoading")
-          : `${tr("overlay.usage5h")}: ${fivePct ?? "?"}% · ${tr("overlay.usageWeekly")}: ${weekPct ?? "?"}%\n${tr("overlay.usageUpdated")}: ${usage?.refreshedAt ? new Date(usage.refreshedAt).toLocaleTimeString() : "-"}${costLines}`;
+          : `${tr("overlay.usage5h")}: ${fivePct ?? "?"}%${usage?.resetsAt?.fiveHour ? ` · ${tr("overlay.usageReset")} ${fmtReset(usage.resetsAt.fiveHour)}` : ""}\n${tr("overlay.usageWeekly")}: ${weekPct ?? "?"}%${usage?.resetsAt?.weekly ? ` · ${tr("overlay.usageReset")} ${fmtReset(usage.resetsAt.weekly)}` : ""}\n${tr("overlay.usageUpdated")}: ${usage?.refreshedAt ? new Date(usage.refreshedAt).toLocaleTimeString() : "-"}\n${tr("overlay.usageSessionCost")}: ${sessionTokens} ${tr("overlay.usageTokens")} · $${sessionUsd.toFixed(4)}${costs?.account ? `\n${tr("overlay.usageAccountCost")}: ${(costs.account.in_tokens || 0) + (costs.account.out_tokens || 0)} ${tr("overlay.usageTokens")} · $${(costs.account.usd || 0).toFixed(4)}` : ""}`;
       const usagePill = el(
         "span",
         {
@@ -9774,18 +9767,21 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           tabindex: "0",
         },
         [
-          el("span", { class: "gb-usage-key", text: tr("overlay.usage5hShort") }),
-          el("span", { class: "gb-usage-track" }, [
-            el("span", {
-              class: "gb-usage-fill",
-              style: `width:${fivePct == null ? 0 : fivePct}%`,
-            }),
+          el("span", { class: "gb-usage-dot", "aria-hidden": "true" }),
+          el("span", { class: "gb-usage-seg" }, [
+            el("span", { class: "gb-usage-seg-label", text: tr("overlay.usage5hShort") }),
+            el("span", { text: fivePct == null ? "?" : `${fivePct}%` }),
           ]),
-          el("span", { class: "gb-usage-val", text: fivePct == null ? "?" : `${fivePct}%` }),
+          el("span", { class: "gb-usage-sep", text: "·" }),
+          el("span", { class: "gb-usage-seg" }, [
+            el("span", { class: "gb-usage-seg-label", text: "7d" }),
+            el("span", { text: weekPct == null ? "?" : `${weekPct}%` }),
+          ]),
+          el("span", { class: "gb-usage-sep", text: "·" }),
           el("span", {
-            class: "gb-usage-week",
-            title: `${tr("overlay.usageWeekly")}: ${weekPct == null ? "?" : weekPct + "%"}${usage?.resetsAt?.weekly ? ` · ${tr("overlay.usageReset")} ${fmtReset(usage.resetsAt.weekly)}` : ""}`,
-            text: `7d ${weekPct == null ? "?" : weekPct + "%"}`,
+            class: "gb-usage-cost",
+            title: `${sessionTokens} ${tr("overlay.usageTokens")}`,
+            text: costText,
           }),
         ]
       );
