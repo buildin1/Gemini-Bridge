@@ -44,6 +44,7 @@
   const SKIP_KEY = "gemini_bridge_skip_web_consent_v2";
   const CONNECTOR_NAME_KEY = "gemini_bridge_connector_name";
   const DISMISSED_UPDATE_KEY = "gemini_bridge_dismissed_update_v1";
+  const ACCOUNT_CONNECTIONS_KEY = "gemini_bridge_account_connections_v1";
 
   function storageGetRaw(key, fallback) {
     const area = ext?.storage?.local;
@@ -140,6 +141,12 @@
     getConnectorName: () => storageGetRaw(CONNECTOR_NAME_KEY, "").then((v) => String(v ?? "").trim()),
     setConnectorName: (value) => storageSetRaw(CONNECTOR_NAME_KEY, String(value ?? "").trim()),
     onConnectorNameChange: (listener) => storageOnChangeRaw(CONNECTOR_NAME_KEY, (v) => listener(String(v ?? "").trim())),
+    getAccountConnections: () => storageGetRaw(ACCOUNT_CONNECTIONS_KEY, {}).then((v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {})),
+    setAccountConnection: (accountKey, cid) => storageGetRaw(ACCOUNT_CONNECTIONS_KEY, {}).then((map) => {
+      const base = map && typeof map === "object" && !Array.isArray(map) ? map : {};
+      return storageSetRaw(ACCOUNT_CONNECTIONS_KEY, { ...base, [accountKey]: cid });
+    }),
+    onAccountConnectionsChange: (listener) => storageOnChangeRaw(ACCOUNT_CONNECTIONS_KEY, (v) => listener(v && typeof v === "object" && !Array.isArray(v) ? v : {})),
   };
 
   try {

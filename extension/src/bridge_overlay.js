@@ -4986,8 +4986,16 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     updateInfo: null,
     updateChecking: false,
     dismissedUpdateVersion: "",
+    accountConnections: {}, // Google 账号(/u/N) -> 选中的连接 id，避免多账号并行串号
     toast: null,
   };
+
+  // 当前 Google 账号的稳定标识。Gemini 用 /u/0、/u/1、/u/2 区分多账号；
+  // 未登录/默认账号没有 /u/ 段时归一为 u0，保证同一账号跨会话得到同一个 key。
+  function currentAccountKey() {
+    const match = /^\/u\/(\d+)/.exec(location.pathname || "");
+    return match ? `u${match[1]}` : "u0";
+  }
 
   let unsubLangChange = onLangChange(() => {
     if (!destroyed) renderAll();
@@ -5089,6 +5097,37 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       renderTop();
       renderBottom();
     });
+  }
+
+  // 多账号并行：按 Google 账号分别记住各自选中的连接，切换账号不会沿用别的账号的连接而串号。
+  let unsubAccountConnections = null;
+  if (typeof transport.getAccountConnections === "function") {
+    Promise.resolve(transport.getAccountConnections())
+      .then((map) => {
+        if (destroyed) return;
+        state.accountConnections = map && typeof map === "object" ? map : {};
+        syncPolicySelection(true);
+        renderAll();
+      })
+      .catch(() => {});
+  }
+  if (typeof transport.onAccountConnectionsChange === "function") {
+    unsubAccountConnections = transport.onAccountConnectionsChange((map) => {
+      if (destroyed) return;
+      const next = map && typeof map === "object" ? map : {};
+      if (JSON.stringify(next) === JSON.stringify(state.accountConnections)) return;
+      state.accountConnections = next;
+      syncPolicySelection(true);
+      renderTop();
+      renderBottom();
+    });
+  }
+  function rememberAccountConnection(cid) {
+    const accountKey = currentAccountKey();
+    state.accountConnections = { ...state.accountConnections, [accountKey]: cid };
+    if (typeof transport.setAccountConnection === "function") {
+      Promise.resolve(transport.setAccountConnection(accountKey, cid)).catch(() => {});
+    }
   }
 
   // 注入轻量接管隐藏样式：被正上方流光卡片接管的原卡直接不占位置，点击瞬间离屏实体盒确保事件生效；
@@ -6927,8 +6966,37 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     if (!dash) return;
     if (dash.connections.length === 0) {
       state.selectedConnectionId = dash.enforcement === "active" ? "" : "preview";
-    } else if (!dash.connections.some((c) => c.id === state.selectedConnectionId)) {
-      state.selectedConnectionId = dash.connections[0].id;
+    } else {
+      const accountKey = currentAccountKey();
+      const map = state.accountConnections || {};
+      const savedCid = map[accountKey];
+      const ids = dash.connections.map((c) => c.id);
+      if (savedCid && ids.includes(savedCid)) {
+        // 当前 Google 账号已有专属连接，始终用它，避免多账号并行串号。
+        state.selectedConnectionId = savedCid;
+      } else if (!ids.includes(state.selectedConnectionId)) {
+        // 该账号尚未绑定：先按历史会话路径(/u/N)推断它一直在用的连接；
+        // 推断不出再挑一个没被其他账号占用的，避免所有账号都落到 connections[0]。
+        const usedByOthers = new Set(
+          Object.entries(map).filter(([k]) => k !== accountKey).map(([, v]) => v)
+        );
+        const isTargetPath = (p) => typeof p === "string" &&
+          (accountKey === "u0" ? !/^\/u\/\d+/.test(p) : p.startsWith(`/${accountKey}/`));
+        const counts = new Map();
+        for (const sess of (Array.isArray(dash.chatSessions) ? dash.chatSessions : [])) {
+          if (isTargetPath(sess.path) && ids.includes(sess.cid) && !usedByOthers.has(sess.cid)) {
+            counts.set(sess.cid, (counts.get(sess.cid) || 0) + 1);
+          }
+        }
+        let inferred = null;
+        let best = 0;
+        for (const [cid, n] of counts) {
+          if (n > best) { best = n; inferred = cid; }
+        }
+        const free = dash.connections.find((c) => !usedByOthers.has(c.id));
+        state.selectedConnectionId = inferred || (free || dash.connections[0]).id;
+        rememberAccountConnection(state.selectedConnectionId);
+      }
     }
     if (dash.projects.length === 0) {
       state.selectedProjectId = "";
@@ -8353,6 +8421,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
             }
             connSel.addEventListener("change", () => {
               state.selectedConnectionId = connSel.value;
+              rememberAccountConnection(connSel.value);
               syncPolicySelection(true);
               renderAll();
             });
@@ -10646,6 +10715,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     unsubLangChange?.();
     unsubSkipStorage?.();
     unsubConnectorStorage?.();
+    unsubAccountConnections?.();
     bottomRoot.removeEventListener("mouseenter", onIslandMouseEnter);
     bottomRoot.removeEventListener("mouseleave", onIslandMouseLeave);
     document.removeEventListener("keydown", onKeyDown);
