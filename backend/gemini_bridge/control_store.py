@@ -373,8 +373,15 @@ class Store(NoteRouting):
         return result
 
     def usage_summary(self, cid, chat_path=None):
-        """Compact totals for the island tooltip: account-wide and per-session."""
+        """Compact totals for the island tooltip: account-wide and per-session.
+
+        Tool calls and quota snapshots can land on different Gemini OAuth links
+        of the same account (re-links / multi-account). Aggregate across all
+        Gemini links so the numbers match what the island shows; CLI and other
+        non-Gemini links are excluded by the label filter.
+        """
         with self.tx() as db:
+            gemini_scope = ("cid IN (SELECT id FROM connections WHERE label LIKE 'Gemini%')")
             def total(where, params):
                 r = db.execute(
                     "SELECT COALESCE(SUM(calls),0) AS calls, COALESCE(SUM(in_tokens),0) AS in_tokens, "
@@ -387,8 +394,8 @@ class Store(NoteRouting):
                     "calls": r["calls"], "in_tokens": r["in_tokens"],
                     "out_tokens": r["out_tokens"], "usd": round(r["usd"], 4),
                 }
-            account = total("cid=?", (cid,))
-            session = total("cid=? AND chat_path=?", (cid, chat_path)) if chat_path else {
+            account = total(gemini_scope, ())
+            session = total(gemini_scope + " AND chat_path=?", (chat_path,)) if chat_path else {
                 "calls": 0, "in_tokens": 0, "out_tokens": 0, "usd": 0.0,
             }
             return {"account": account, "session": session}
