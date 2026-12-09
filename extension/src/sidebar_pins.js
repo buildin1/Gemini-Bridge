@@ -111,6 +111,16 @@ const CSS = `
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .item .acts { display: flex; gap: 2px; flex: 0 0 auto; }
+  .task-spin {
+    width: 12px; height: 12px; flex: none; border-radius: 50%;
+    border: 1.5px solid var(--line); border-top-color: var(--accent);
+    animation: gbp-task-spin .8s linear infinite;
+  }
+  @keyframes gbp-task-spin { to { transform: rotate(360deg); } }
+  .unread-dot {
+    width: 6px; height: 6px; flex: none; border-radius: 50%;
+    background: var(--accent); margin-left: 2px;
+  }
   .icon-btn {
     width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%;
     background: none; color: var(--fg-dim); cursor: pointer;
@@ -183,6 +193,8 @@ export function mountSidebarPins() {
     hiddenByUs: new Map(), // path -> row（我们自己隐藏的行，取消置顶/归档时要还原）
     boundRows: new WeakSet(),
     archOpen: false,
+    runningPaths: new Set(),
+    unreadPaths: new Set(),
     scroller: null,
     theme: "light",
     timer: null,
@@ -629,6 +641,18 @@ export function mountSidebarPins() {
     }
   }
 
+  function taskSpinHtml(path) {
+    if (!state.runningPaths.has(path)) return "";
+    const title = escapeHtml(L("pins.taskRunning"));
+    return `<span class="task-spin" title="${title}" aria-label="${title}"></span>`;
+  }
+
+  function unreadDotHtml(path) {
+    if (!state.unreadPaths.has(path)) return "";
+    const title = escapeHtml(L("pins.taskUnread"));
+    return `<span class="unread-dot" title="${title}" aria-label="${title}"></span>`;
+  }
+
   function renderPinnedHtml() {
     const entries = Object.entries(state.slice.pins).sort((a, b) => Number(b[1]) - Number(a[1]));
     if (!entries.length) return "";
@@ -637,11 +661,13 @@ export function mountSidebarPins() {
         const title = state.slice.titles[path] || shortTitle(path);
         return `<div class="item" data-act="open" data-path="${escapeHtml(path)}" role="link" tabindex="0" title="${escapeHtml(title)}">
           <span class="pinned-mark">${ICONS.pin}</span>
+          ${taskSpinHtml(path)}
           <span class="title">${escapeHtml(title)}</span>
           <span class="acts">
             <button class="icon-btn" data-act="unpin" type="button" title="${escapeHtml(L("pins.unpin"))}">${ICONS.x}</button>
             <button class="icon-btn" data-act="archive" type="button" title="${escapeHtml(L("pins.archive"))}">${ICONS.archive}</button>
           </span>
+          ${unreadDotHtml(path)}
         </div>`;
       })
       .join("");
@@ -659,11 +685,13 @@ export function mountSidebarPins() {
       .map(([path]) => {
         const title = state.slice.titles[path] || shortTitle(path);
         return `<div class="item" data-act="open" data-path="${escapeHtml(path)}" role="link" tabindex="0" title="${escapeHtml(title)}">
+          ${taskSpinHtml(path)}
           <span class="title">${escapeHtml(title)}</span>
           <span class="acts">
             <button class="icon-btn" data-act="pin" type="button" title="${escapeHtml(L("pins.pinThis"))}">${ICONS.pin}</button>
             <button class="icon-btn" data-act="unarchive" type="button" title="${escapeHtml(L("pins.unarchive"))}">${ICONS.unarchive}</button>
           </span>
+          ${unreadDotHtml(path)}
         </div>`;
       })
       .join("");
@@ -801,6 +829,18 @@ export function mountSidebarPins() {
         state.pendingRescan = false;
         schedule();
       }
+    },
+    { passive: true },
+  );
+
+  // 接收主浮岛广播的任务状态：运行中 / 结束后未读
+  doc.addEventListener(
+    "gemini-bridge-session-tasks",
+    (event) => {
+      const detail = event.detail || {};
+      state.runningPaths = new Set(Array.isArray(detail.running) ? detail.running : []);
+      state.unreadPaths = new Set(Array.isArray(detail.unread) ? detail.unread : []);
+      schedule();
     },
     { passive: true },
   );

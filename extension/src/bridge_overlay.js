@@ -4953,6 +4953,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     approvals: [],
     activities: [],
     activityNextCursor: null,
+    runningTaskPaths: new Set(),
+    unreadTaskPaths: new Set(),
+    taskSig: null,
     loading: false,
     loadingMoreActivity: false,
 
@@ -9693,6 +9696,30 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     return { active: false, mode: "idle", risk: "normal", label: null };
   }
 
+  // 把每个会话的任务状态广播给侧栏置顶/归档模块：
+  // 运行中 -> 转圈；任务结束后不在当前会话 -> 未读点；打开该会话 -> 清除未读
+  function publishSessionTaskSignals() {
+    const running = new Set();
+    for (const call of state.dashboard?.activeCalls || []) {
+      if (call?.sessionPath) running.add(call.sessionPath);
+    }
+    for (const act of state.activities) {
+      if (act?.status === "running" && act.sessionPath) running.add(act.sessionPath);
+    }
+    const currentPath = location.pathname || "/";
+    state.unreadTaskPaths.delete(currentPath);
+    for (const path of state.runningTaskPaths) {
+      if (!running.has(path) && path !== currentPath) state.unreadTaskPaths.add(path);
+    }
+    state.runningTaskPaths = running;
+    const sig = `${currentPath}|${[...running].sort().join(",")}|${[...state.unreadTaskPaths].sort().join(",")}`;
+    if (sig === state.taskSig) return;
+    state.taskSig = sig;
+    document.dispatchEvent(new CustomEvent("gemini-bridge-session-tasks", {
+      detail: { running: [...running], unread: [...state.unreadTaskPaths] },
+    }));
+  }
+
   function renderBottom(skipSync = false) {
     const dash = state.dashboard;
     const svcState = state.transportError
@@ -10370,6 +10397,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     );
 
     bottomRoot.replaceChildren(shell, particleLayer);
+    publishSessionTaskSignals();
     if (!skipSync && islandMode && !shuttleState.active) {
       syncAnchors(false);
     }

@@ -834,6 +834,8 @@ export default Object.freeze({
   "pins.archive": "归档",
   "pins.archiveThis": "归档此会话",
   "pins.unarchive": "取消归档",
+  "pins.taskRunning": "任务正在执行",
+  "pins.taskUnread": "任务完成，尚未查看",
   "pins.collapseList": "收起会话列表",
   "pins.expandList": "展开会话列表",
 });

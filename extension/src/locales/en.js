@@ -834,6 +834,8 @@ export default Object.freeze({
   "pins.archive": "Archive",
   "pins.archiveThis": "Archive this chat",
   "pins.unarchive": "Unarchive",
+  "pins.taskRunning": "Task running",
+  "pins.taskUnread": "Task finished, unread",
   "pins.collapseList": "Collapse chat list",
   "pins.expandList": "Expand chat list",
 });
