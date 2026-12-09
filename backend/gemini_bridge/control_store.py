@@ -158,6 +158,28 @@ class Store(NoteRouting):
             return None
         return {"path": row["chat_path"], "token": row["token"], "mode": row["mode"], "revision": row["revision"]}
 
+    @staticmethod
+    def get_chat_session_any(db, cid, token):
+        """Like get_chat_session but tolerates the ticket living under a sibling
+        Gemini link: prefer exact (cid, token), then fall back to any Gemini link
+        holding the same token. Non-Gemini links stay isolated."""
+        exact = Store.get_chat_session(db, cid, token)
+        if exact:
+            return exact
+        if not isinstance(token, str) or not token:
+            return None
+        row = db.execute(
+            "SELECT cs.chat_path, cs.token, cs.mode, cs.revision "
+            "FROM chat_sessions cs JOIN connections src ON src.id=cs.cid "
+            "JOIN connections target ON target.id=? "
+            "WHERE cs.token=? AND src.label LIKE 'Gemini%' AND target.label LIKE 'Gemini%' "
+            "LIMIT 1",
+            (cid, token),
+        ).fetchone()
+        if not row:
+            return None
+        return {"path": row["chat_path"], "token": row["token"], "mode": row["mode"], "revision": row["revision"]}
+
     def check_chat_ticket(self, cid, token):
         with self.tx() as db:
             if token is None and not db.execute("SELECT 1 FROM chat_sessions WHERE cid=? LIMIT 1", (cid,)).fetchone():

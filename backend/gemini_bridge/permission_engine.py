@@ -299,7 +299,7 @@ class Permissions:
             raise
         with self.store.tx() as db:
             revision, policy = self.store.policy(db, cid, scope.project)
-            cur_sess = self.store.get_chat_session(db, cid, session["token"]) if session else None
+            cur_sess = self.store.get_chat_session_any(db, cid, session["token"]) if session else None
             if session and cur_sess is None:
                 raise PermissionError(t("permission.session_expired", lang=lang))
             session = cur_sess
@@ -320,7 +320,7 @@ class Permissions:
                 if self.store.policy(db, cid, scope.project)[0] != revision:
                     raise PermissionError(t("permission.policy_changed_retry", lang=lang))
                 if session:
-                    fresh_sess = self.store.get_chat_session(db, cid, session["token"])
+                    fresh_sess = self.store.get_chat_session_any(db, cid, session["token"])
                     if not fresh_sess or fresh_sess["revision"] != session["revision"]:
                         raise PermissionError(t("permission.session_changed_retry", lang=lang))
                 if interrupted := self.owner_interruption(db, cid, tool, scope, session):
@@ -499,7 +499,7 @@ class Permissions:
             if rev != revision or scope.mode(policy) == "deny":
                 raise PermissionError(self._text("permission.project_permissions_changed"))
             if session is not None:
-                cur_sess = self.store.get_chat_session(db, cid, session["token"])
+                cur_sess = self.store.get_chat_session_any(db, cid, session["token"])
                 if (
                     not cur_sess
                     or cur_sess["revision"] != session["revision"]
@@ -551,7 +551,7 @@ class Permissions:
                 if self.store.policy(db, cid, scope.project)[0] != revision:
                     raise PermissionError(self._text("permission.grant_changed"))
                 if session is not None:
-                    cur_sess = self.store.get_chat_session(db, cid, session["token"])
+                    cur_sess = self.store.get_chat_session_any(db, cid, session["token"])
                     if not cur_sess or cur_sess["revision"] != session["revision"]:
                         raise PermissionError(self._text("permission.session_changed_abort"))
 
@@ -668,7 +668,7 @@ class Permissions:
                 cur_sess = None
                 session_ok = True
                 if isinstance(sess_snap, dict):
-                    cur_sess = self.store.get_chat_session(db, cid, sess_snap.get("token"))
+                    cur_sess = self.store.get_chat_session_any(db, cid, sess_snap.get("token"))
                     session_ok = bool(cur_sess and cur_sess["revision"] == sess_snap.get("revision"))
                 proj_mode = scope.mode(policy)
                 eff_mode, _ = self.effective_mode(proj_mode, scope, cur_sess["mode"] if cur_sess else None)
