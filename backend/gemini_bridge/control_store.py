@@ -164,21 +164,25 @@ class Store(NoteRouting):
                 return None
             if session := self.get_chat_session(db, cid, token):
                 return session
-            # Repeated pairings can leave several Gemini OAuth links on the same
-            # origin. The overlay registers a session ticket under the selected
-            # connection while Gemini may call tools through a sibling link.
-            # Fall back ONLY across active Gemini OAuth links of the SAME origin;
-            # non-Gemini links (e.g. CLI) stay strictly isolated.
+            # Repeated pairings (and multiple Google accounts) leave several
+            # Gemini OAuth links on the same origin. The overlay registers a
+            # session ticket under the selected connection while Gemini may
+            # call tools through a sibling link. Older sessions may have their
+            # ticket on a link that is no longer in current_links, so matching
+            # must NOT require the ticket's connection to be currently active:
+            # the ticket token is a globally unique random credential, which is
+            # itself sufficient proof. Match only across Gemini links of the
+            # SAME origin; non-Gemini links (CLI / secret-url) stay strictly
+            # isolated by the label filter.
             if isinstance(token, str) and token:
                 row = db.execute(
                     "SELECT cs.chat_path, cs.token, cs.mode, cs.revision "
                     "FROM chat_sessions cs "
                     "JOIN connections target ON target.id=? "
-                    "JOIN current_links cl ON cl.cid=cs.cid AND cl.instance=(SELECT instance FROM current_links WHERE cid=? LIMIT 1) "
                     "JOIN connections src ON src.id=cs.cid "
                     "WHERE cs.token=? AND target.label LIKE 'Gemini%' AND src.label LIKE 'Gemini%' "
                     "LIMIT 1",
-                    (cid, cid, token),
+                    (cid, token),
                 ).fetchone()
                 if row:
                     return {"path": row["chat_path"], "token": row["token"],
