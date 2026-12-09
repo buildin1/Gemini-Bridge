@@ -2249,6 +2249,52 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
   flex: 0 0 auto;
 }
 
+.gb-usage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-sec);
+}
+.gb-usage-pill:hover { color: var(--ink); }
+.gb-usage-key { color: var(--ink-muted); font-weight: 450; }
+.gb-usage-track {
+  display: inline-block;
+  width: 34px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-muted) 24%, transparent);
+  overflow: hidden;
+  flex: none;
+}
+.gb-usage-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ok);
+  transition: width 0.3s ease;
+}
+.gb-usage-pill[data-level="mid"] .gb-usage-fill { background: var(--warn); }
+.gb-usage-pill[data-level="high"] .gb-usage-fill { background: var(--danger); }
+.gb-usage-pill[data-level="unknown"] .gb-usage-fill { background: var(--ink-muted); }
+.gb-usage-val { font-variant-numeric: tabular-nums; min-width: 26px; text-align: right; }
+.gb-usage-week {
+  color: var(--ink-muted);
+  font-weight: 450;
+  padding-left: 5px;
+  border-left: 1px solid var(--border-strong);
+  font-variant-numeric: tabular-nums;
+}
+
 .gb-island-sep {
   display: none;
   width: 1px;
@@ -4987,8 +5033,80 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     updateChecking: false,
     dismissedUpdateVersion: "",
     accountConnections: {}, // Google 账号(/u/N) -> 选中的连接 id，避免多账号并行串号
+    usage: null, // 当前账号的用量快照：{ fiveHour, weekly, tier, refreshedAt, resetsAt, error }
     toast: null,
   };
+
+  // === Gemini 用量（只读同源接口）===
+  // 读取 Gemini「设置 → 用量限额」页自己用的那份数据：同源 GET，仅靠浏览器 cookie 鉴权，
+  // 不申请 Cookie 权限、不逆向协议、不绕过鉴权。多账号按 /u/N 前缀拼 URL，天然隔离。
+  const USAGE_QUERY_SIGNATURE = "2%2Foee4e7iJB%2BYlSRDtGuxpv36rfWVddgii370z2JvCuVM%3D";
+  const USAGE_VARIABLES =
+    "%7B%22g1Request%22%3A%7B%22entrypoints%22%3A%5B%22GEMINI_USAGE_SETTINGS_UPGRADE_BANNER%22%2C%22GEMINI_USAGE_SETTINGS_AI_CREDITS_UPSELL_CARD%22%2C%22GEMINI_USAGE_SETTINGS_UPGRADE_AND_CREDITS_BANNER%22%5D%7D%2C%22workspaceRequest%22%3A%7B%22recommendationsForSurfaceRequests%22%3A%5B%7B%22recommendationSurface%22%3A%7B%22rpOnramp%22%3A%22GEMINI_CHAT_USAGE_LIMITS_UPSELL%22%2C%22version%22%3A%221%22%7D%2C%22maxRecommendationCount%22%3A1%7D%5D%7D%7D";
+  const USAGE_TTL_MS = 60 * 1000;
+  let usageInFlight = null;
+  let usageTimer = null;
+  let usageAccountKey = /^\/u\/(\d+)/.exec(location.pathname || "")?.[1] || "0";
+
+  function usageUrl() {
+    const prefix = /^\/u\/\d+/.exec(location.pathname || "")?.[0] || "";
+    return `${prefix}/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery?query_signature=${USAGE_QUERY_SIGNATURE}&variables=${USAGE_VARIABLES}`;
+  }
+
+  async function fetchUsage({ force = false } = {}) {
+    if (usageInFlight) return usageInFlight;
+    const now = Date.now();
+    if (!force && state.usage && !state.usage.error && now - (state.usage.refreshedAt || 0) < USAGE_TTL_MS) {
+      return state.usage;
+    }
+    usageInFlight = (async () => {
+      try {
+        const res = await fetch(usageUrl(), { credentials: "include", headers: { accept: "application/json" } });
+        if (res.status === 404) throw new Error(tr("overlay.usageSignatureExpired"));
+        if (!res.ok) throw new Error(`usage api ${res.status}`);
+        const text = await res.text();
+        let payload;
+        try { payload = JSON.parse(text); } catch { throw new Error(tr("overlay.usageFetchFailed")); }
+        const info = payload?.[0]?.data?.viewer?.rpcs?.getUsageInfo;
+        if (!info || !Array.isArray(info.pools)) throw new Error(tr("overlay.usageNoData"));
+        const pools = Object.fromEntries(info.pools.map((p) => [p.poolType, p]));
+        const five = pools.GXU_FIVE_HOURLY;
+        const weekly = pools.GXU_WEEKLY;
+        usageAccountKey = /^\/u\/(\d+)/.exec(location.pathname || "")?.[1] || "0";
+        state.usage = {
+          fiveHour: typeof five?.percentageUsed === "number" ? five.percentageUsed : null,
+          weekly: typeof weekly?.percentageUsed === "number" ? weekly.percentageUsed : null,
+          tier: info.subscriptionTier || "",
+          refreshedAt: now,
+          resetsAt: {
+            fiveHour: five?.gxu?.windowRefreshesAt || null,
+            weekly: weekly?.gxu?.windowRefreshesAt || null,
+          },
+          error: null,
+        };
+      } catch (err) {
+        // 瞬时错误保留上一次有效读数，只标注错误，不显示 0%。
+        state.usage = {
+          ...(state.usage || { fiveHour: null, weekly: null, tier: "", resetsAt: null }),
+          refreshedAt: state.usage?.refreshedAt || null,
+          error: err?.message || tr("overlay.usageFetchFailed"),
+        };
+      } finally {
+        usageInFlight = null;
+        renderBottom();
+      }
+      return state.usage;
+    })();
+    return usageInFlight;
+  }
+
+  function startUsagePolling() {
+    if (usageTimer) return;
+    fetchUsage();
+    usageTimer = setInterval(() => {
+      if (!document.hidden) fetchUsage();
+    }, USAGE_TTL_MS);
+  }
 
   // 当前 Google 账号的稳定标识。Gemini 用 /u/0、/u/1、/u/2 区分多账号；
   // 未登录/默认账号没有 /u/ 段时归一为 u0，保证同一账号跨会话得到同一个 key。
@@ -6630,6 +6748,12 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       const prevPath = lastPathname;
       lastPathname = curPath;
       forceRescan = true;
+      // 切换 Google 账号（/u/N）时用量必须按新账号重取，避免显示上一个账号的读数。
+      if (currentAccountKey() !== usageAccountKey) {
+        state.usage = null;
+        usageAccountKey = currentAccountKey();
+        fetchUsage({ force: true });
+      }
       // 上一个会话的光晕不能在新会话里继续渐隐。
       state.glowActiveSince = 0;
       state.lastGlowMeta = null;
@@ -9587,6 +9711,63 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           : null;
 
     const midExtras = [];
+    // 用量条：融入浮岛，显示当前 5 小时与每周额度（只读 Gemini 同源数据）
+    {
+      const usage = state.usage;
+      const pct = (v) => (typeof v === "number" ? Math.min(100, Math.max(0, Math.ceil(v * 100 - 1e-9))) : null);
+      const fivePct = pct(usage?.fiveHour);
+      const weekPct = pct(usage?.weekly);
+      const level = (p) => (p == null ? "unknown" : p >= 90 ? "high" : p >= 70 ? "mid" : "ok");
+      const fmtReset = (iso) => {
+        if (!iso) return "";
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return "";
+        return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(d);
+      };
+      const title = usage?.error
+        ? `${tr("overlay.usageError")}: ${usage.error}`
+        : fivePct == null && weekPct == null
+          ? tr("overlay.usageLoading")
+          : `${tr("overlay.usage5h")}: ${fivePct ?? "?"}% · ${tr("overlay.usageWeekly")}: ${weekPct ?? "?"}%\n${tr("overlay.usageUpdated")}: ${usage?.refreshedAt ? new Date(usage.refreshedAt).toLocaleTimeString() : "-"}`;
+      const usagePill = el(
+        "span",
+        {
+          class: "gb-usage-pill",
+          title,
+          "data-level": level(fivePct),
+          "data-action": "usage-refresh",
+          role: "button",
+          tabindex: "0",
+        },
+        [
+          el("span", { class: "gb-usage-key", text: tr("overlay.usage5hShort") }),
+          el("span", { class: "gb-usage-track" }, [
+            el("span", {
+              class: "gb-usage-fill",
+              style: `width:${fivePct == null ? 0 : fivePct}%`,
+            }),
+          ]),
+          el("span", { class: "gb-usage-val", text: fivePct == null ? "?" : `${fivePct}%` }),
+          el("span", {
+            class: "gb-usage-week",
+            title: `${tr("overlay.usageWeekly")}: ${weekPct == null ? "?" : weekPct + "%"}${usage?.resetsAt?.weekly ? ` · ${tr("overlay.usageReset")} ${fmtReset(usage.resetsAt.weekly)}` : ""}`,
+            text: `7d ${weekPct == null ? "?" : weekPct + "%"}`,
+          }),
+        ]
+      );
+      usagePill.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        fetchUsage({ force: true });
+      });
+      usagePill.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          fetchUsage({ force: true });
+        }
+      });
+      midExtras.push(usagePill);
+    }
     if (mcpSignal.active && mcpSignal.label) {
       const livePill = el(
         "span",
@@ -10752,6 +10933,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     clearTimeout(updateCheckTimer);
     clearTimeout(islandHoverTimer);
     clearInterval(countdownTimer);
+    clearInterval(usageTimer);
+    usageTimer = null;
     topHost.remove();
     bottomHost.remove();
   }
@@ -10761,6 +10944,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     destroyOverlay();
   };
   document.addEventListener?.("gemini-bridge:overlay-replace", onOverlayReplace);
+
+  // 用量数据只需在登录态页面读取；失败不影响浮岛其他功能。
+  startUsagePolling();
 
   return {
     refresh: (reset = false) => refreshAll(reset, false),
