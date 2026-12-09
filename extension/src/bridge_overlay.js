@@ -5084,6 +5084,16 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           },
           error: null,
         };
+        // 把真实额度百分比推给本机后端，作为用量估算的校准锚点（按当前账号连接记账）。
+        if (typeof transport.reportUsage === "function" && state.selectedConnectionId) {
+          Promise.resolve(transport.reportUsage(
+            state.selectedConnectionId,
+            state.usage.fiveHour,
+            state.usage.weekly,
+            state.usage.resetsAt.fiveHour,
+            state.usage.resetsAt.weekly,
+          )).catch(() => {});
+        }
       } catch (err) {
         // 瞬时错误保留上一次有效读数，只标注错误，不显示 0%。
         state.usage = {

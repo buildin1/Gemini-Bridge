@@ -105,6 +105,7 @@ def dispatch(request, directory=None):
             "session.ticket": {"cid", "path"},
             "session.mode": {"cid", "path", "mode"},
             "prefs.setLanguage": {"lang"},
+            "usage.snapshot": {"cid"},
         }
         op = request.get("op")
         if not isinstance(op, str) or op not in fields:
@@ -117,6 +118,8 @@ def dispatch(request, directory=None):
             fields[op] |= set(request) & {"mode", "cid", "from", "scope", "sessionPath"}
         if op == "session.ticket":
             fields[op] |= set(request) & {"draftToken", "lookupOnly"}
+        if op == "usage.snapshot":
+            fields[op] |= set(request) & {"fiveH", "weekly", "resetsFive", "resetsWeekly"}
         if op == "approvals.list" and "cursor" in request:
             fields[op] = {"cursor"}
         if request.keys() != fields[op] | {"v", "op"}:
@@ -146,6 +149,12 @@ def dispatch(request, directory=None):
             if not store.catalog(instance).get("capabilities", {}).get("sessionModes"):
                 return error("unavailable", t("native.update_helper", directory=directory))
             data = store.set_chat_mode(instance, request["cid"], request["path"], request["mode"])
+        elif op == "usage.snapshot":
+            store.add_usage_snapshot(
+                request["cid"], request.get("fiveH"), request.get("weekly"),
+                request.get("resetsFive"), request.get("resetsWeekly"),
+            )
+            data = {"ok": True}
         elif op == "notes.enqueue":
             data = {"note": store.enqueue_note(request["text"], cid=request.get("cid", "*"),
                                                mode=request.get("mode", "note"), sender=request.get("from", "owner"),

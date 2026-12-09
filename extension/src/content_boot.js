@@ -130,6 +130,8 @@
     chatTicket: (cid, path, draftToken, lookupOnly = false) =>
       sendOp("session.ticket", { cid, path, lookupOnly, ...(draftToken ? {draftToken} : {}) }),
     setSessionMode: (cid, path, mode) => sendOp("session.mode", { cid, path, mode }),
+    reportUsage: (cid, fiveH, weekly, resetsFive, resetsWeekly) =>
+      sendOp("usage.snapshot", { cid, fiveH, weekly, resetsFive, resetsWeekly }),
     checkUpdate: (force = false) => sendOp("update.check", { force: Boolean(force) }),
     getDismissedUpdateVersion: () => storageGetRaw(DISMISSED_UPDATE_KEY, "").then((v) => String(v ?? "").trim()),
     setDismissedUpdateVersion: (value) => storageSetRaw(DISMISSED_UPDATE_KEY, String(value ?? "").trim()),

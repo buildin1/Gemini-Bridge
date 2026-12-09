@@ -63,6 +63,16 @@ class Store(NoteRouting):
                     PRIMARY KEY(id,kind));
                 CREATE TABLE IF NOT EXISTS window_captures(
                     path TEXT PRIMARY KEY, cid TEXT NOT NULL, project TEXT NOT NULL, expires REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS usage_ledger(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, cid TEXT NOT NULL, chat_path TEXT NOT NULL,
+                    action TEXT NOT NULL, in_chars INTEGER NOT NULL, out_chars INTEGER NOT NULL,
+                    in_tokens INTEGER NOT NULL, out_tokens INTEGER NOT NULL,
+                    usd REAL NOT NULL, created REAL NOT NULL);
+                CREATE INDEX IF NOT EXISTS usage_ledger_scope ON usage_ledger(cid,chat_path,created);
+                CREATE TABLE IF NOT EXISTS usage_snapshots(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, cid TEXT NOT NULL, five_h REAL, weekly REAL,
+                    resets_five INTEGER, resets_weekly INTEGER, created REAL NOT NULL);
+                CREATE INDEX IF NOT EXISTS usage_snapshots_cid ON usage_snapshots(cid,created);
             """)
         with self.tx() as db:
             self.migrate_notes(db)
@@ -212,6 +222,129 @@ class Store(NoteRouting):
                 {"cid": r["cid"], "path": r["chat_path"], "mode": r["mode"], "revision": r["revision"]}
                 for r in rows
             ]
+
+    # === 用量计量（估算 + 校准）===
+    # Gemini 网页/订阅不暴露 token 计数，这里按公开 API 价格做等价估算：
+    # 字符数 / CHARS_PER_TOKEN 估 token，再按 Hydrogen 官方价换算美元。
+    CHARS_PER_TOKEN = 3.5
+    USD_PER_M_INPUT = 1.50
+    USD_PER_M_OUTPUT = 7.50
+
+    @classmethod
+    def _estimate_usage(cls, arguments, result):
+        def serial(value):
+            try:
+                return json.dumps(value, ensure_ascii=False, default=str)
+            except Exception:
+                return str(value)
+
+        in_chars = len(serial(arguments))
+        out_chars = len(serial(result))
+        in_tokens = max(1, round(in_chars / cls.CHARS_PER_TOKEN))
+        out_tokens = max(1, round(out_chars / cls.CHARS_PER_TOKEN))
+        usd = (in_tokens / 1_000_000 * cls.USD_PER_M_INPUT +
+               out_tokens / 1_000_000 * cls.USD_PER_M_OUTPUT)
+        return in_chars, out_chars, in_tokens, out_tokens, round(usd, 6)
+
+    def record_usage(self, cid, chat_path, action, arguments, result):
+        if not isinstance(cid, str) or not isinstance(action, str):
+            return
+        in_chars, out_chars, in_tokens, out_tokens, usd = self._estimate_usage(arguments, result)
+        with self.tx() as db:
+            db.execute(
+                "INSERT INTO usage_ledger(cid,chat_path,action,in_chars,out_chars,in_tokens,out_tokens,usd,created) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                (cid, chat_path or "", action, in_chars, out_chars, in_tokens, out_tokens, usd, time.time()),
+            )
+
+    def add_usage_snapshot(self, cid, five_h, weekly, resets_five=None, resets_weekly=None):
+        if not isinstance(cid, str):
+            return
+        def pct(v):
+            return v if isinstance(v, (int, float)) and 0 <= v <= 1 else None
+        with self.tx() as db:
+            db.execute(
+                "INSERT INTO usage_snapshots(cid,five_h,weekly,resets_five,resets_weekly,created) "
+                "VALUES (?,?,?,?,?,?)",
+                (cid, pct(five_h), pct(weekly), resets_five, resets_weekly, time.time()),
+            )
+
+    def usage_calibration(self, cid):
+        """用额度百分比的真实涨幅 ÷ 同期估算美元，学出 k（每 $1 等价对应的百分比涨幅）。
+        只取两次快照间有 Bridge 活动且百分比单调上升的窗口，避免噪声。"""
+        with self.tx() as db:
+            snaps = db.execute(
+                "SELECT five_h, weekly, created FROM usage_snapshots "
+                "WHERE cid=? ORDER BY created", (cid,)
+            ).fetchall()
+            if len(snaps) < 2:
+                return None
+            ks = []
+            for prev, cur in zip(snaps, snaps[1:]):
+                if prev["five_h"] is None or cur["five_h"] is None:
+                    continue
+                delta = cur["five_h"] - prev["five_h"]
+                # 重置（新 5h 窗口）时百分比会回落，跳过
+                if delta <= 0:
+                    continue
+                usd = db.execute(
+                    "SELECT COALESCE(SUM(usd),0) AS s, COUNT(*) AS n FROM usage_ledger "
+                    "WHERE cid=? AND created>? AND created<=?",
+                    (cid, prev["created"], cur["created"]),
+                ).fetchone()
+                if not usd or usd["n"] == 0 or usd["s"] <= 0:
+                    continue
+                ks.append((delta / usd["s"], delta, usd["s"]))
+            if not ks:
+                return None
+            vals = sorted(k for k, _, _ in ks)
+            k = vals[len(vals) // 2]  # 中位数，抗离群
+            return {"k": k, "windows": len(ks),
+                    "pct_per_usd": round(k * 100, 3), "usd_per_pct": round(1 / k / 100, 6) if k else None}
+
+    def usage_report(self, cid=None, since=None):
+        """按账号/会话汇总用量，含估算、API 等价美元、校准后的百分比与周期当量。"""
+        with self.tx() as db:
+            params = []
+            where = []
+            if cid:
+                where.append("cid=?")
+                params.append(cid)
+            if since:
+                where.append("created>=?")
+                params.append(since)
+            clause = (" WHERE " + " AND ".join(where)) if where else ""
+            rows = db.execute(
+                "SELECT cid, chat_path, action, COUNT(*) AS calls, "
+                "SUM(in_chars) AS in_chars, SUM(out_chars) AS out_chars, "
+                "SUM(in_tokens) AS in_tokens, SUM(out_tokens) AS out_tokens, "
+                "SUM(usd) AS usd FROM usage_ledger" + clause +
+                " GROUP BY cid, chat_path, action ORDER BY cid, usd DESC",
+                params,
+            ).fetchall()
+        result = []
+        cal_cache = {}
+        for r in rows:
+            key = r["cid"]
+            if key not in cal_cache:
+                cal_cache[key] = self.usage_calibration(key)
+            cal = cal_cache[key]
+            k = cal["k"] if cal else None
+            usd = r["usd"] or 0
+            pct = usd * k if k else None
+            result.append({
+                "cid": r["cid"],
+                "session": r["chat_path"],
+                "action": r["action"],
+                "calls": r["calls"],
+                "in_chars": r["in_chars"], "out_chars": r["out_chars"],
+                "in_tokens": r["in_tokens"], "out_tokens": r["out_tokens"],
+                "usd_equiv": round(usd, 4),
+                "pct_5h_est": round(pct * 100, 2) if pct is not None else None,
+                "cycles_5h_est": round(pct, 4) if pct is not None else None,
+                "calibrated": bool(cal),
+            })
+        return result
 
     def register_catalog(self, instance, config, links):
         with self.tx() as db:

@@ -416,6 +416,9 @@ def main(argv=None):
     add_reply_arguments(reply)
     reply.add_argument("--state-dir", type=Path, help="State directory of the dispatching Bridge")
     commands.add_parser("init", help="Initialize local state")
+    usage = commands.add_parser("usage-report", help="Show estimated Gemini usage per account/session")
+    usage.add_argument("--cid", help="Filter by connection id")
+    usage.add_argument("--since-hours", type=float, default=None, help="Only include the last N hours")
     add = commands.add_parser("add", help="Register a trusted project directory")
     add.add_argument("path", type=Path)
     add.add_argument("--name")
@@ -485,6 +488,24 @@ def main(argv=None):
             print(json.dumps(receipt, ensure_ascii=False))
         elif args.command == "projects":
             print(json.dumps(config(directory), indent=2, ensure_ascii=False))
+        elif args.command == "usage-report":
+            from .control_store import Store
+
+            path = directory / "control.sqlite3"
+            if not path.is_file():
+                raise ValueError("No local state found. Start the Bridge service first.")
+            store = Store(path)
+            since = None
+            if args.since_hours:
+                import time as _time
+                since = _time.time() - args.since_hours * 3600
+            rows = store.usage_report(cid=args.cid, since=since)
+            print(json.dumps({
+                "note": "Estimate only. token=chars/3.5; USD at Hydrogen API rates "
+                        "(in $1.50/M, out $7.50/M). pct/cycles are calibrated against "
+                        "Gemini quota snapshots when >=2 exist; otherwise null.",
+                "rows": rows,
+            }, indent=2, ensure_ascii=False))
         elif args.command == "approve":
             approve(directory, args.code)
         elif args.command == "install-host":

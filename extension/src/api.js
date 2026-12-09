@@ -179,6 +179,9 @@ export const chatTicket = (cid, path, draftToken, lookupOnly = false) =>
 export const setSessionMode = (cid, path, mode) =>
   request("session.mode", { cid, path, mode });
 
+export const reportUsage = (cid, fiveH, weekly, resetsFive, resetsWeekly) =>
+  request("usage.snapshot", { cid, fiveH, weekly, resetsFive, resetsWeekly });
+
 export const setLanguage = (lang) =>
   request("prefs.setLanguage", { lang: String(lang ?? "auto") });
 

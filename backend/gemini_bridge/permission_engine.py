@@ -209,15 +209,25 @@ class Permissions:
         session_id = arguments.pop("session_id", None)
         legacy_token = arguments.pop("session_token", None)
         session = self.store.check_chat_ticket(cid, session_id if session_id is not None else legacy_token)
+        chat_path = session["path"] if session else ""
         with self.projects.snapshot():
             try:
-                return await self._snapshot_call(cid, name, arguments, session=session)
+                result = await self._snapshot_call(cid, name, arguments, session=session)
+                self._record_usage(cid, chat_path, name, arguments, result)
+                return result
             except Exception as exc:
                 notes = self.store.claim_pending_notes(cid, name, session["token"] if session else None)
                 if not notes:
                     raise
                 result = types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=str(exc))])
+                self._record_usage(cid, chat_path, name, arguments, result)
                 return self.attach_notes(result, notes)
+
+    def _record_usage(self, cid, chat_path, name, arguments, result):
+        try:
+            self.store.record_usage(cid, chat_path, name, arguments, result)
+        except Exception:
+            pass  # 计量失败绝不影响工具调用本身
 
     @staticmethod
     def attach_notes(result, notes, raw=None):

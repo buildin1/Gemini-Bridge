@@ -16,6 +16,7 @@ import {
   setLanguage,
   setSessionMode,
   stopCall,
+  reportUsage,
 } from "./api.js";
 
 const ext = globalThis.browser ?? globalThis.chrome;
@@ -235,6 +236,8 @@ async function handleOperation(message, sender) {
       return chatTicket(message.cid, message.path, message.draftToken, message.lookupOnly);
     case "session.mode":
       return setSessionMode(message.cid, message.path, message.mode);
+    case "usage.snapshot":
+      return reportUsage(message.cid, message.fiveH, message.weekly, message.resetsFive, message.resetsWeekly);
     case "prefs.setLanguage":
       return setLanguage(message.lang);
     case "update.check":
