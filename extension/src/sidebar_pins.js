@@ -463,7 +463,7 @@ export function mountSidebarPins() {
   const CHEVRON_SVG =
     '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 
-  function ensureListToggle(scroller, row) {
+  function ensureListToggle(scroller, row, rowCount) {
     const header = findNearestHeader(scroller, row);
     if (!header) return;
     let btn = state.toggleBtn;
@@ -473,8 +473,8 @@ export function mountSidebarPins() {
       btn.setAttribute("role", "button");
       btn.setAttribute("tabindex", "0");
       btn.style.cssText =
-        "margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;flex:0 0 auto;border-radius:999px;cursor:pointer;opacity:.6;";
-      btn.innerHTML = CHEVRON_SVG;
+        "position:relative;margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;flex:0 0 auto;border-radius:999px;cursor:pointer;opacity:.6;";
+      btn.innerHTML = `${CHEVRON_SVG}<span data-gbp-count style="position:absolute;right:-3px;top:-7px;min-width:14px;padding:0 3px;border-radius:999px;background:var(--gbp-accent,#1a73e8);color:#fff;font-size:9px;line-height:14px;text-align:center;font-weight:600"></span>`;
       btn.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -512,7 +512,17 @@ export function mountSidebarPins() {
     const svg = btn.firstElementChild;
     const rotate = state.listCollapsed ? "rotate(180deg)" : "none";
     if (svg && svg.style.transform !== rotate) svg.style.transform = rotate;
-    const label = state.listCollapsed ? L("pins.expandList") : L("pins.collapseList");
+    // 收起态必须一眼看出还有多少会话、怎么展开：箭头常亮 + 数量角标
+    const opacity = state.listCollapsed ? "1" : "0.6";
+    if (btn.style.opacity !== opacity) btn.style.opacity = opacity;
+    const accent = state.theme === "dark" ? "#8ab4f8" : "#1a73e8";
+    if (btn.style.getPropertyValue("--gbp-accent") !== accent) btn.style.setProperty("--gbp-accent", accent);
+    const countEl = btn.querySelector("[data-gbp-count]");
+    const countText = state.listCollapsed && rowCount ? String(rowCount) : "";
+    if (countEl && countEl.textContent !== countText) countEl.textContent = countText;
+    const label = state.listCollapsed
+      ? `${L("pins.expandList")}${rowCount ? `（${rowCount}）` : ""}`
+      : L("pins.collapseList");
     if (btn.title !== label) {
       btn.title = label;
       btn.setAttribute("aria-label", label);
@@ -867,7 +877,7 @@ export function mountSidebarPins() {
     }
     state.zeroStreak = 0;
     const scroller = scrollerForCollapse || resolveScroller(firstRow.row);
-    if (scroller) ensureListToggle(scroller, firstRow.row);
+    if (scroller) ensureListToggle(scroller, firstRow.row, rows.size);
     if (!ensureHosts(firstRow.row)) return;
 
     syncHost(state.pinnedHost, renderPinnedHtml(), "pinned");
