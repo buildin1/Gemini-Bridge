@@ -2214,20 +2214,7 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 }
 
 .gb-bar-left[data-records-trigger="true"] {
-  height: 25px;
-  padding: 0 8px 0 5px;
-  margin-left: -5px;
-  border-radius: 999px;
   cursor: pointer;
-  transition: background-color 0.14s ease;
-}
-
-.gb-bar-left[data-records-trigger="true"]:hover {
-  background: color-mix(in srgb, var(--bg-elev) 72%, transparent);
-}
-
-.gb-bar-left[data-records-trigger="true"][data-active="true"] {
-  background: var(--bg-elev);
 }
 
 .gb-bar-left[data-records-trigger="true"]:hover .gb-bar-live {
@@ -2308,21 +2295,8 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 .gb-usage-pill[data-level="high"] .gb-usage-dot { background: var(--danger); }
 .gb-usage-pill[data-level="unknown"] .gb-usage-dot { background: var(--ink-muted); }
 .gb-usage-sep { color: var(--ink-muted); opacity: .55; font-weight: 400; }
-.gb-group-sep {
-  width: 1px; height: 14px; flex: none; margin: 0 5px;
-  background: var(--border-strong); opacity: .8;
-}
-.gb-tool-idle {
-  display: inline-flex; align-items: center; gap: 6px;
-  height: 22px; padding: 0 10px; flex: none;
-  border-radius: 999px; border: 1px solid var(--border);
-  background: rgba(127, 135, 152, .10);
-  color: var(--ink-muted); font-size: 11px; font-weight: 500;
-}
-.gb-tool-idle-dot {
-  width: 6px; height: 6px; border-radius: 50%; flex: none;
-  background: var(--ink-muted);
-}
+
+
 .gb-usage-cost { color: var(--cobalt); font-weight: 560; }
 
 .gb-island-sep {
@@ -9955,16 +9929,6 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       } else {
         midExtras.push(livePill);
       }
-    } else {
-      // 空闲时也保留一个独立小块，和 5h/7d 形成两组，不用空白代替工具位
-      midExtras.push(el(
-        "span",
-        { class: "gb-tool-idle", title: tr("overlay.toolIdleHint") },
-        [
-          el("span", { class: "gb-tool-idle-dot", "aria-hidden": "true" }),
-          el("span", { text: tr("overlay.toolIdle") }),
-        ]
-      ));
     }
 
     const needsPair =
