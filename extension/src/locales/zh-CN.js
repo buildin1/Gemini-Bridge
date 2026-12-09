@@ -823,6 +823,8 @@ export default Object.freeze({
   "overlay.usageAccountCost": "本账号调用/token/等值",
   "overlay.usageSessionTok": "会话",
   "overlay.usageAccountTok": "账号",
+  "overlay.toolIdle": "工具待命",
+  "overlay.toolIdleHint": "暂无工具调用，有调用时这里会显示实时信息",
   "overlay.usagePrevWeek": "上一额度周消耗",
   "overlay.usagePrevWeekShort": "上周",
   "pins.pinned": "置顶",
