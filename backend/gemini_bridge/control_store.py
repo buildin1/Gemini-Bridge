@@ -154,6 +154,25 @@ class Store(NoteRouting):
                 return None
             if session := self.get_chat_session(db, cid, token):
                 return session
+            # Repeated pairings can leave several Gemini OAuth links on the same
+            # origin. The overlay registers a session ticket under the selected
+            # connection while Gemini may call tools through a sibling link.
+            # Fall back ONLY across active Gemini OAuth links of the SAME origin;
+            # non-Gemini links (e.g. CLI) stay strictly isolated.
+            if isinstance(token, str) and token:
+                row = db.execute(
+                    "SELECT cs.chat_path, cs.token, cs.mode, cs.revision "
+                    "FROM chat_sessions cs "
+                    "JOIN connections target ON target.id=? "
+                    "JOIN current_links cl ON cl.cid=cs.cid AND cl.instance=(SELECT instance FROM current_links WHERE cid=? LIMIT 1) "
+                    "JOIN connections src ON src.id=cs.cid "
+                    "WHERE cs.token=? AND target.label LIKE 'Gemini%' AND src.label LIKE 'Gemini%' "
+                    "LIMIT 1",
+                    (cid, cid, token),
+                ).fetchone()
+                if row:
+                    return {"path": row["chat_path"], "token": row["token"],
+                            "mode": row["mode"], "revision": row["revision"]}
         raise PermissionError(self._text("session.ticket_required"))
 
     def set_chat_mode(self, instance, cid, path, mode):
