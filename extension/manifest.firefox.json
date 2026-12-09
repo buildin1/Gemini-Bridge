@@ -41,6 +41,7 @@
         "locales/en.js",
         "locales/zh-CN.js",
         "renderers.js",
+        "sidebar_pins.js",
         "icons/icon.svg",
         "icons/icon-48.png"
       ],

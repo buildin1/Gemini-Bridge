@@ -823,4 +823,11 @@ export default Object.freeze({
   "overlay.usageAccountCost": "本账号调用/token/等值",
   "overlay.usageSessionTok": "会话",
   "overlay.usageAccountTok": "账号",
+  "pins.pinned": "置顶",
+  "pins.archived": "已归档",
+  "pins.pinThis": "置顶此会话",
+  "pins.unpin": "取消置顶",
+  "pins.archive": "归档",
+  "pins.archiveThis": "归档此会话",
+  "pins.unarchive": "取消归档",
 });

@@ -1,0 +1,743 @@
+// Gemini 侧栏「置顶 / 归档」增强（纯前端，不依赖后端）
+//
+// 设计要点：
+// 1. 只做「读」原生侧栏：用 a[href] 的 /app/<id> 路径识别会话行，不重排、不搬运原生节点；
+//    置顶/归档的会话只是把原生行 display:none，然后在滚动容器「外面上方/下方」插入我们自己的
+//    两个 Shadow DOM 区块渲染（完全数据驱动，虚拟滚动列表重渲染也不会丢）。
+// 2. 状态存 chrome.storage.local，按账号分区（/u/<n>/ 前缀归一为 u<n>），跨标签页/跨重启共享。
+// 3. 性能：MutationObserver 只做相关性判断 + 220ms 防抖；document.hidden 时直接跳过；
+//    每轮只做一次 querySelectorAll + 字符串比对，内容没变就不写 DOM。
+// 4. 失败即静默降级：识别不到侧栏就什么都不做，不影响 Gemini 本体与 Bridge 控制台。
+
+import { t, detectBrowserLang, normalizeLangPref } from "./i18n.js";
+
+const NS = "gbpin";
+const STORAGE_KEY = "gemini_bridge_chat_pins_v1";
+const LANG_KEY = "gemini_bridge_ui_lang_v1";
+const ARCHIVE_OPEN_KEY = "gemini_bridge_chat_archive_open_v1";
+const CHAT_PATH_RE = /^\/(?:u\/\d+\/)?app\/[\w-]+$/;
+const DEBOUNCE_MS = 220;
+const MAX_ROWS = 240;
+
+const ext = globalThis.browser ?? globalThis.chrome;
+
+function storageGet(key, fallback) {
+  const area = ext?.storage?.local;
+  if (!area) return Promise.resolve(fallback);
+  if (globalThis.browser?.storage?.local?.get) {
+    return area
+      .get(key)
+      .then((res) => (res && Object.prototype.hasOwnProperty.call(res, key) ? res[key] : fallback))
+      .catch(() => fallback);
+  }
+  return new Promise((resolve) => {
+    try {
+      area.get([key], (res) => {
+        if (globalThis.chrome?.runtime?.lastError) return resolve(fallback);
+        resolve(res && Object.prototype.hasOwnProperty.call(res, key) ? res[key] : fallback);
+      });
+    } catch {
+      resolve(fallback);
+    }
+  });
+}
+
+function storageSet(key, value) {
+  const area = ext?.storage?.local;
+  if (!area) return Promise.resolve();
+  const payload = { [key]: value };
+  if (globalThis.browser?.storage?.local?.set) return area.set(payload).catch(() => {});
+  return new Promise((resolve) => {
+    try {
+      area.set(payload, () => resolve());
+    } catch {
+      resolve();
+    }
+  });
+}
+
+const CSS = `
+  :host { all: initial; display: block; }
+  * { box-sizing: border-box; }
+  .wrap {
+    --fg: #1f1f1f;
+    --fg-dim: #5f6368;
+    --bg: rgba(255, 255, 255, .72);
+    --bg-hover: rgba(0, 0, 0, .06);
+    --line: rgba(0, 0, 0, .10);
+    --accent: #1a73e8;
+    font: 13px/1.35 "Google Sans", "Helvetica Neue", Roboto, system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--fg);
+    padding: 0 4px;
+  }
+  .wrap[data-theme="dark"] {
+    --fg: #e8eaed;
+    --fg-dim: #9aa0a6;
+    --bg: rgba(32, 33, 36, .78);
+    --bg-hover: rgba(255, 255, 255, .10);
+    --line: rgba(255, 255, 255, .14);
+    --accent: #8ab4f8;
+  }
+  .sec { padding: 4px 0 2px; }
+  .sec + .sec { border-top: 1px solid var(--line); margin-top: 2px; padding-top: 6px; }
+  .head {
+    display: flex; align-items: center; gap: 6px;
+    width: 100%; padding: 4px 8px 6px;
+    background: none; border: 0; cursor: default;
+    color: var(--fg-dim); font: inherit; font-size: 12px; font-weight: 600;
+    letter-spacing: .01em; text-align: left; border-radius: 8px;
+  }
+  .head.as-button { cursor: pointer; }
+  .head.as-button:hover { background: var(--bg-hover); }
+  .head .count {
+    font-weight: 500; font-size: 11px; color: var(--fg-dim);
+    background: var(--bg-hover); border-radius: 999px; padding: 0 6px; line-height: 16px;
+  }
+  .head .caret { margin-left: auto; font-size: 10px; transition: transform .15s ease; }
+  .wrap[data-arch-open="1"] .head .caret { transform: rotate(180deg); }
+  .list { display: flex; flex-direction: column; gap: 1px; }
+  .wrap[data-arch-open="0"] .arch-list { display: none; }
+  .item {
+    display: flex; align-items: center; gap: 6px;
+    padding: 6px 8px; border-radius: 999px; cursor: pointer;
+    color: var(--fg); min-height: 30px;
+  }
+  .item:hover, .item:focus-visible { background: var(--bg-hover); outline: none; }
+  .item .title {
+    flex: 1 1 auto; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .item .acts { display: flex; gap: 2px; flex: 0 0 auto; }
+  .icon-btn {
+    width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%;
+    background: none; color: var(--fg-dim); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .icon-btn:hover { background: var(--bg-hover); color: var(--fg); }
+  .icon-btn svg { width: 14px; height: 14px; }
+  .icon-btn.on { color: var(--accent); }
+  .empty { padding: 4px 8px 8px; color: var(--fg-dim); font-size: 12px; }
+  .pinned-mark { flex: 0 0 auto; color: var(--accent); display: inline-flex; }
+  .pinned-mark svg { width: 12px; height: 12px; }
+
+  /* 悬浮操作条：固定在会话行右侧，不参与原生行布局 */
+  .chipwrap { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px;
+    background: var(--bg); border: 1px solid var(--line);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .18); backdrop-filter: blur(6px); }
+  .chipwrap .icon-btn { width: 22px; height: 22px; }
+`;
+
+const ICONS = {
+  pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6a1 1 0 0 1 1-1h.5a1 1 0 0 0 0-2h-9a1 1 0 0 0 0 2H8a1 1 0 0 1 1 1z"/></svg>',
+  archive: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/></svg>',
+  unarchive: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg>',
+  x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+};
+
+function escapeHtml(text) {
+  return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function safePath(anchor) {
+  try {
+    const url = new URL(anchor.getAttribute("href") || "", location.origin);
+    if (url.origin !== location.origin) return null;
+    const path = url.pathname;
+    return CHAT_PATH_RE.test(path) ? path : null;
+  } catch {
+    return null;
+  }
+}
+
+function isVisibleEl(el) {
+  if (!el?.getBoundingClientRect) return false;
+  const rect = el.getBoundingClientRect();
+  if (rect.width < 8 || rect.height < 8) return false;
+  const cs = getComputedStyle(el);
+  return cs.visibility !== "hidden" && cs.display !== "none" && Number(cs.opacity) > 0.05;
+}
+
+export function mountSidebarPins() {
+  if (globalThis.__GEMINI_BRIDGE_PINS__) return;
+  globalThis.__GEMINI_BRIDGE_PINS__ = true;
+
+  const doc = document;
+  let langOverride = null;
+  const L = (key) => t(key, null, langOverride);
+
+  const state = {
+    ready: false,
+    accountKey: "u0",
+    slice: { pins: {}, archives: {}, titles: {} },
+    pinnedHost: null,
+    archiveHost: null,
+    chipHost: null,
+    chipRow: null,
+    chipPath: null,
+    rowToPath: new WeakMap(),
+    rowCache: new Map(),
+    hiddenRows: new WeakSet(),
+    hiddenByUs: new Map(), // path -> row（我们自己隐藏的行，取消置顶/归档时要还原）
+    boundRows: new WeakSet(),
+    archOpen: false,
+    theme: "light",
+    timer: null,
+    hideTimer: null,
+    pendingRescan: false,
+    pinnedHtml: "",
+    archiveHtml: "",
+    zeroStreak: 0,
+  };
+
+  function currentAccountKey() {
+    const m = /^\/u\/(\d+)/.exec(location.pathname || "");
+    return m ? `u${m[1]}` : "u0";
+  }
+
+  function normalizeSlice(raw) {
+    const base = raw && typeof raw === "object" ? raw : {};
+    const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+    return { pins: obj(base.pins), archives: obj(base.archives), titles: obj(base.titles) };
+  }
+
+  async function loadStore() {
+    const pref = normalizeLangPref(await storageGet(LANG_KEY, "auto"));
+    langOverride = pref === "auto" ? detectBrowserLang() : pref;
+    state.archOpen = Boolean(await storageGet(ARCHIVE_OPEN_KEY, false));
+    const all = await storageGet(STORAGE_KEY, {});
+    state.accountKey = currentAccountKey();
+    state.slice = normalizeSlice(all?.[state.accountKey]);
+    state.ready = true;
+  }
+
+  async function persist() {
+    const all = (await storageGet(STORAGE_KEY, {})) || {};
+    const next = { ...(all && typeof all === "object" ? all : {}) };
+    next[state.accountKey] = state.slice;
+    await storageSet(STORAGE_KEY, next);
+  }
+
+  function detectTheme() {
+    const parse = (color) => {
+      const m = /rgba?\(([^)]+)\)/.exec(color || "");
+      if (!m) return null;
+      const parts = m[1].split(",").map((x) => parseFloat(x));
+      if (parts.length > 3 && parts[3] === 0) return null;
+      if (parts.some((n) => !Number.isFinite(n))) return null;
+      return { r: parts[0], g: parts[1], b: parts[2] };
+    };
+    let col = parse(getComputedStyle(doc.body).backgroundColor);
+    if (!col) col = parse(getComputedStyle(doc.documentElement).backgroundColor);
+    if (!col) return "light";
+    const lum = (0.2126 * col.r + 0.7152 * col.g + 0.0722 * col.b) / 255;
+    return lum < 0.45 ? "dark" : "light";
+  }
+
+  function isOurNode(node) {
+    if (!(node instanceof Element)) return false;
+    if (node.closest?.(`[data-${NS}]`)) return true;
+    return false;
+  }
+
+  function findRow(anchor) {
+    let el = anchor;
+    let best = anchor;
+    for (let depth = 0; depth < 7 && el?.parentElement; depth += 1) {
+      el = el.parentElement;
+      if (isOurNode(el)) break;
+      let chatAnchors = 0;
+      for (const candidate of el.querySelectorAll("a[href]")) {
+        if (safePath(candidate)) chatAnchors += 1;
+        if (chatAnchors > 1) break;
+      }
+      if (chatAnchors !== 1) break;
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 480 || rect.height > 96 || rect.height < 16) break;
+      best = el;
+    }
+    return best;
+  }
+
+  function collectRows() {
+    const anchor = doc.querySelector("a[href]");
+    const rows = new Map();
+    if (!anchor) return rows;
+    const all = doc.querySelectorAll('a[href*="/app/"]');
+    for (const a of all) {
+      if (rows.size >= MAX_ROWS) break;
+      const path = safePath(a);
+      if (!path) continue;
+      if (!isVisibleEl(a)) continue;
+      const rect = a.getBoundingClientRect();
+      // 侧栏在左侧：限制横向位置，避免把正文区链接误判成会话行
+      if (rect.left > Math.min(460, innerWidth * 0.55)) continue;
+      const row = findRow(a);
+      if (!row || isOurNode(row)) continue;
+      if (rows.has(path)) continue;
+      const title = (a.textContent || "").replace(/\s+/g, " ").trim();
+      rows.set(path, { row, anchor: a, title });
+    }
+    return rows;
+  }
+
+  function findScrollContainer(row) {
+    let el = row?.parentElement ?? null;
+    for (let depth = 0; depth < 12 && el && el !== doc.body; depth += 1) {
+      const cs = getComputedStyle(el);
+      const scrollable = /(auto|scroll|overlay)/.test(cs.overflowY);
+      if (scrollable && el.scrollHeight > el.clientHeight + 8 && el.clientHeight > 120) return el;
+      el = el.parentElement;
+    }
+    return null;
+  }
+
+  function ensureStyle(shadow) {
+    if (shadow.querySelector(`style[data-${NS}-style]`)) return;
+    const style = doc.createElement("style");
+    style.setAttribute(`data-${NS}-style`, "1");
+    style.textContent = CSS;
+    shadow.append(style);
+  }
+
+  function ensureHosts(row) {
+    const scroll = findScrollContainer(row) || row.parentElement;
+    const parent = scroll?.parentElement;
+    if (!scroll || !parent) return false;
+
+    if (!state.pinnedHost || !state.pinnedHost.isConnected) {
+      const host = doc.createElement("div");
+      host.setAttribute(`data-${NS}`, "pinned");
+      const shadow = host.attachShadow({ mode: "open" });
+      ensureStyle(shadow);
+      const wrap = doc.createElement("div");
+      wrap.className = "wrap";
+      shadow.append(wrap);
+      parent.insertBefore(host, scroll);
+      state.pinnedHost = host;
+      wrap.addEventListener("click", onHostClick);
+      wrap.addEventListener("keydown", onHostKeydown);
+    }
+    if (!state.archiveHost || !state.archiveHost.isConnected) {
+      const host = doc.createElement("div");
+      host.setAttribute(`data-${NS}`, "archive");
+      const shadow = host.attachShadow({ mode: "open" });
+      ensureStyle(shadow);
+      const wrap = doc.createElement("div");
+      wrap.className = "wrap";
+      shadow.append(wrap);
+      parent.insertBefore(host, scroll.nextSibling);
+      state.archiveHost = host;
+      wrap.addEventListener("click", onHostClick);
+      wrap.addEventListener("keydown", onHostKeydown);
+    }
+    return Boolean(state.pinnedHost?.isConnected && state.archiveHost?.isConnected);
+  }
+
+  function ensureChipHost() {
+    if (state.chipHost?.isConnected) return state.chipHost;
+    const host = doc.createElement("div");
+    host.setAttribute(`data-${NS}`, "chips");
+    host.style.cssText = "position:fixed;z-index:2147483000;pointer-events:auto;display:none;";
+    const shadow = host.attachShadow({ mode: "open" });
+    ensureStyle(shadow);
+    const wrap = doc.createElement("div");
+    wrap.className = "wrap";
+    wrap.style.cssText = "padding:0;";
+    wrap.innerHTML = `<div class="chipwrap">
+      <button class="icon-btn" data-act="pin" type="button"></button>
+      <button class="icon-btn" data-act="archive" type="button"></button>
+    </div>`;
+    shadow.append(wrap);
+    wrap.addEventListener("click", onChipClick);
+    wrap.addEventListener("pointerenter", () => {
+      clearTimeout(state.hideTimer);
+    });
+    wrap.addEventListener("pointerleave", () => scheduleChipHide());
+    doc.body.appendChild(host);
+    state.chipHost = host;
+    return host;
+  }
+
+  function scheduleChipHide() {
+    clearTimeout(state.hideTimer);
+    state.hideTimer = setTimeout(() => hideChips(), 200);
+  }
+
+  function hideChips() {
+    if (state.chipHost) state.chipHost.style.display = "none";
+    state.chipRow = null;
+    state.chipPath = null;
+  }
+
+  function showChips(row, path) {
+    if (!row?.isConnected) return;
+    const rect = row.getBoundingClientRect();
+    if (rect.width < 40 || rect.height < 16) return;
+    const host = ensureChipHost();
+    state.chipRow = row;
+    state.chipPath = path;
+    const wrap = host.shadowRoot.querySelector(".wrap");
+    const theme = detectTheme();
+    wrap.dataset.theme = theme;
+    const pinned = Boolean(state.slice.pins[path]);
+    const archived = Boolean(state.slice.archives[path]);
+    const pinBtn = wrap.querySelector('[data-act="pin"]');
+    const archBtn = wrap.querySelector('[data-act="archive"]');
+    pinBtn.classList.toggle("on", pinned);
+    pinBtn.innerHTML = ICONS.pin;
+    pinBtn.title = pinned ? L("pins.unpin") : L("pins.pinThis");
+    archBtn.classList.toggle("on", archived);
+    archBtn.innerHTML = archived ? ICONS.unarchive : ICONS.archive;
+    archBtn.title = archived ? L("pins.unarchive") : L("pins.archiveThis");
+    host.style.display = "block";
+    const width = 66;
+    const top = Math.max(4, Math.min(innerHeight - 40, rect.top + rect.height / 2 - 15));
+    host.style.top = `${Math.round(top)}px`;
+    host.style.left = `${Math.round(Math.max(4, rect.right - width - 6))}px`;
+  }
+
+  function onChipClick(event) {
+    const btn = event.target.closest?.("button[data-act]");
+    if (!btn) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const path = state.chipPath;
+    if (!path) return;
+    if (btn.dataset.act === "pin") togglePin(path);
+    else if (btn.dataset.act === "archive") toggleArchive(path);
+    showChips(state.chipRow, path);
+  }
+
+  function togglePin(path) {
+    const now = Date.now();
+    if (state.slice.pins[path]) {
+      delete state.slice.pins[path];
+    } else {
+      state.slice.pins[path] = now;
+      delete state.slice.archives[path];
+      const cached = state.rowCache.get(path);
+      if (cached?.title) state.slice.titles[path] = cached.title;
+    }
+    persist().then(() => apply());
+  }
+
+  function toggleArchive(path) {
+    if (state.slice.archives[path]) {
+      delete state.slice.archives[path];
+    } else {
+      state.slice.archives[path] = Date.now();
+      delete state.slice.pins[path];
+      const cached = state.rowCache.get(path);
+      if (cached?.title) state.slice.titles[path] = cached.title;
+      state.archOpen = true;
+    }
+    persist().then(() => apply());
+  }
+
+  function openPath(path) {
+    const cached = state.rowCache.get(path);
+    if (cached?.anchor?.isConnected) {
+      cached.anchor.click();
+      return;
+    }
+    const hiddenRow = state.hiddenByUs.get(path);
+    const hiddenAnchor = hiddenRow?.querySelector?.("a[href]");
+    if (hiddenAnchor) {
+      hiddenAnchor.click();
+      return;
+    }
+    for (const a of doc.querySelectorAll('a[href*="/app/"]')) {
+      if (safePath(a) === path && isVisibleEl(a)) {
+        a.click();
+        return;
+      }
+    }
+    location.href = `${location.origin}${path}`;
+  }
+
+  function onHostClick(event) {
+    const target = event.target.closest?.("[data-act]");
+    if (!target) return;
+    const act = target.dataset.act;
+    if (act === "toggle-archive") {
+      state.archOpen = !state.archOpen;
+      storageSet(ARCHIVE_OPEN_KEY, state.archOpen);
+      apply();
+      return;
+    }
+    const item = target.closest?.("[data-path]");
+    const path = item?.dataset.path;
+    if (!path) return;
+    event.preventDefault();
+    if (act === "open") openPath(path);
+    else if (act === "unpin" || act === "pin") togglePin(path);
+    else if (act === "archive" || act === "unarchive") toggleArchive(path);
+  }
+
+  function onHostKeydown(event) {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const item = event.target.closest?.('[data-act="open"]');
+    if (!item) return;
+    event.preventDefault();
+    openPath(item.dataset.path);
+  }
+
+  function hideRow(row, path) {
+    if (state.hiddenRows.has(row)) {
+      if (path) state.hiddenByUs.set(path, row);
+      return false;
+    }
+    row.dataset.gbpHidden = "1";
+    row.dataset.gbpPrevDisplay = row.style.display || "";
+    row.style.display = "none";
+    state.hiddenRows.add(row);
+    if (path) state.hiddenByUs.set(path, row);
+    return true;
+  }
+
+  function showRow(row) {
+    if (!state.hiddenRows.has(row)) return false;
+    row.style.display = row.dataset.gbpPrevDisplay || "";
+    delete row.dataset.gbpPrevDisplay;
+    delete row.dataset.gbpHidden;
+    state.hiddenRows.delete(row);
+    return true;
+  }
+
+  function shortTitle(path) {
+    const tail = String(path || "").split("/").pop() || "";
+    return tail.slice(0, 8);
+  }
+
+  function pruneTitles(rows) {
+    const keep = new Set([...Object.keys(state.slice.pins), ...Object.keys(state.slice.archives)]);
+    if (rows) for (const path of rows.keys()) keep.add(path);
+    else for (const path of state.rowCache.keys()) keep.add(path);
+    for (const path of Object.keys(state.slice.titles)) {
+      if (!keep.has(path)) delete state.slice.titles[path];
+    }
+  }
+
+  function renderPinnedHtml() {
+    const entries = Object.entries(state.slice.pins).sort((a, b) => Number(b[1]) - Number(a[1]));
+    if (!entries.length) return "";
+    const items = entries
+      .map(([path]) => {
+        const title = state.slice.titles[path] || shortTitle(path);
+        return `<div class="item" data-act="open" data-path="${escapeHtml(path)}" role="link" tabindex="0" title="${escapeHtml(title)}">
+          <span class="pinned-mark">${ICONS.pin}</span>
+          <span class="title">${escapeHtml(title)}</span>
+          <span class="acts">
+            <button class="icon-btn" data-act="unpin" type="button" title="${escapeHtml(L("pins.unpin"))}">${ICONS.x}</button>
+            <button class="icon-btn" data-act="archive" type="button" title="${escapeHtml(L("pins.archive"))}">${ICONS.archive}</button>
+          </span>
+        </div>`;
+      })
+      .join("");
+    return `<div class="sec pinned-sec">
+      <div class="head"><span>${escapeHtml(L("pins.pinned"))}</span><span class="count">${entries.length}</span></div>
+      <div class="list">${items}</div>
+    </div>`;
+  }
+
+  function renderArchiveHtml() {
+    const entries = Object.entries(state.slice.archives).sort((a, b) => Number(b[1]) - Number(a[1]));
+    const count = entries.length;
+    if (!count) return "";
+    const items = entries
+      .map(([path]) => {
+        const title = state.slice.titles[path] || shortTitle(path);
+        return `<div class="item" data-act="open" data-path="${escapeHtml(path)}" role="link" tabindex="0" title="${escapeHtml(title)}">
+          <span class="title">${escapeHtml(title)}</span>
+          <span class="acts">
+            <button class="icon-btn" data-act="pin" type="button" title="${escapeHtml(L("pins.pinThis"))}">${ICONS.pin}</button>
+            <button class="icon-btn" data-act="unarchive" type="button" title="${escapeHtml(L("pins.unarchive"))}">${ICONS.unarchive}</button>
+          </span>
+        </div>`;
+      })
+      .join("");
+    return `<div class="sec arch-sec">
+      <button class="head as-button" data-act="toggle-archive" type="button">
+        <span>${escapeHtml(L("pins.archived"))}</span><span class="count">${count}</span><span class="caret">▾</span>
+      </button>
+      <div class="list arch-list">${items}</div>
+    </div>`;
+  }
+
+  function syncHost(host, html, kind) {
+    if (!host?.shadowRoot) return;
+    const wrap = host.shadowRoot.querySelector(".wrap");
+    if (!wrap) return;
+    const theme = state.theme;
+    const open = kind === "archive" && state.archOpen ? "1" : "0";
+    if (wrap.dataset.theme !== theme) wrap.dataset.theme = theme;
+    if (kind === "archive" && wrap.dataset.archOpen !== open) wrap.dataset.archOpen = open;
+    const cacheKey = kind === "pinned" ? "pinnedHtml" : "archiveHtml";
+    if (state[cacheKey] !== html) {
+      wrap.innerHTML = html;
+      state[cacheKey] = html;
+    }
+    const display = html ? "block" : "none";
+    if (host.style.display !== display) host.style.display = display;
+  }
+
+  function apply() {
+    if (!state.ready || doc.hidden) {
+      state.pendingRescan = true;
+      return;
+    }
+    const account = currentAccountKey();
+    if (account !== state.accountKey) {
+      state.accountKey = account;
+      state.ready = false;
+      storageGet(STORAGE_KEY, {}).then((all) => {
+        state.slice = normalizeSlice(all?.[account]);
+        state.ready = true;
+        apply();
+      });
+      return;
+    }
+
+    state.theme = detectTheme();
+    const rows = collectRows();
+    state.rowCache = new Map();
+    state.rowToPath = new WeakMap();
+    let dirtyTitles = false;
+
+    for (const [path, info] of rows) {
+      state.rowCache.set(path, info);
+      state.rowToPath.set(info.row, path);
+      if (info.title && state.slice.titles[path] !== info.title) {
+        state.slice.titles[path] = info.title;
+        dirtyTitles = true;
+      }
+      const hidden = Boolean(state.slice.pins[path] || state.slice.archives[path]);
+      if (hidden) hideRow(info.row, path);
+      else showRow(info.row);
+      if (!info.row.dataset.gbpBound) {
+        info.row.dataset.gbpBound = "1";
+        info.row.addEventListener("pointerenter", () => {
+          const p = state.rowToPath.get(info.row);
+          if (p) showChips(info.row, p);
+        });
+        info.row.addEventListener("pointerleave", () => scheduleChipHide());
+      }
+    }
+
+    // 我们自己隐藏、但已不再置顶/归档的行（含被跳过的行），必须还原，否则会永久消失
+    for (const [path, row] of [...state.hiddenByUs]) {
+      if (!row.isConnected) {
+        state.hiddenByUs.delete(path);
+        continue;
+      }
+      if (state.slice.pins[path] || state.slice.archives[path]) continue;
+      showRow(row);
+      state.hiddenByUs.delete(path);
+    }
+
+    if (dirtyTitles) {
+      pruneTitles(rows);
+      persist();
+    }
+
+    const firstRow = rows.values().next().value;
+    if (!firstRow) {
+      if (state.pinnedHost) state.pinnedHost.style.display = "none";
+      if (state.archiveHost) state.archiveHost.style.display = "none";
+      state.zeroStreak = (state.zeroStreak || 0) + 1;
+      if (state.zeroStreak === 3) {
+        console.info(
+          "[Gemini Bridge] 侧栏置顶/归档：未识别到会话行（可能是 Gemini 改版），功能自动待机。诊断：__geminiBridgePinsDebug()",
+        );
+      }
+      return;
+    }
+    state.zeroStreak = 0;
+    if (!ensureHosts(firstRow.row)) return;
+
+    syncHost(state.pinnedHost, renderPinnedHtml(), "pinned");
+    syncHost(state.archiveHost, renderArchiveHtml(), "archive");
+  }
+
+  function schedule() {
+    clearTimeout(state.timer);
+    state.timer = setTimeout(apply, DEBOUNCE_MS);
+  }
+
+  function relevantMutation(records) {
+    for (const record of records) {
+      const target = record.target instanceof Element ? record.target : null;
+      if (target && isOurNode(target)) continue;
+      return true;
+    }
+    return false;
+  }
+
+  const observer = new MutationObserver((records) => {
+    if (doc.hidden) {
+      state.pendingRescan = true;
+      return;
+    }
+    if (relevantMutation(records)) schedule();
+  });
+
+  doc.addEventListener(
+    "visibilitychange",
+    () => {
+      if (!doc.hidden && state.pendingRescan) {
+        state.pendingRescan = false;
+        schedule();
+      }
+    },
+    { passive: true },
+  );
+
+  // 侧栏滚动 / 窗口尺寸变化时，悬浮操作条跟随
+  doc.addEventListener(
+    "scroll",
+    () => {
+      if (state.chipRow && state.chipPath) showChips(state.chipRow, state.chipPath);
+    },
+    { passive: true, capture: true },
+  );
+  globalThis.addEventListener("resize", () => hideChips(), { passive: true });
+
+  doc.addEventListener(
+    "pointerover",
+    (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (isOurNode(target)) {
+        clearTimeout(state.hideTimer);
+        return;
+      }
+      const row = target.closest("a[href]");
+      if (!row) {
+        if (state.chipRow) scheduleChipHide();
+        return;
+      }
+      const path = state.rowToPath.get(row) || state.rowToPath.get(findRow(row));
+      if (!path) return;
+      clearTimeout(state.hideTimer);
+    },
+    { passive: true },
+  );
+
+  observer.observe(doc.documentElement, { childList: true, subtree: true });
+
+  // 诊断用：控制台执行 __geminiBridgePinsDebug() 查看识别到的会话行与置顶/归档状态
+  globalThis.__geminiBridgePinsDebug = () => ({
+    account: state.accountKey,
+    rows: [...state.rowCache.keys()],
+    pins: { ...state.slice.pins },
+    archives: { ...state.slice.archives },
+    titles: { ...state.slice.titles },
+    theme: state.theme,
+    hosts: {
+      pinned: Boolean(state.pinnedHost?.isConnected),
+      archive: Boolean(state.archiveHost?.isConnected),
+    },
+  });
+
+  loadStore().then(() => schedule());
+}

@@ -152,6 +152,16 @@
     onAccountConnectionsChange: (listener) => storageOnChangeRaw(ACCOUNT_CONNECTIONS_KEY, (v) => listener(v && typeof v === "object" && !Array.isArray(v) ? v : {})),
   };
 
+  // 侧栏「置顶 / 归档」增强：独立模块，失败不影响主控制台
+  try {
+    const pinsMod = await (globalThis.browser?.runtime?.getURL
+      ? import(browser.runtime.getURL("sidebar_pins.js"))
+      : import(chrome.runtime.getURL("sidebar_pins.js")));
+    pinsMod.mountSidebarPins?.();
+  } catch (err) {
+    console.warn("[Gemini Bridge] 侧栏置顶/归档加载失败：", err);
+  }
+
   try {
     const mod = await (globalThis.browser?.runtime?.getURL
       ? import(browser.runtime.getURL("bridge_overlay.js"))

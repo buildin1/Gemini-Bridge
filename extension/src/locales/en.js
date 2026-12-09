@@ -823,4 +823,11 @@ export default Object.freeze({
   "overlay.usageAccountCost": "This account calls/tokens/equiv",
   "overlay.usageSessionTok": "session",
   "overlay.usageAccountTok": "account",
+  "pins.pinned": "Pinned",
+  "pins.archived": "Archived",
+  "pins.pinThis": "Pin this chat",
+  "pins.unpin": "Unpin",
+  "pins.archive": "Archive",
+  "pins.archiveThis": "Archive this chat",
+  "pins.unarchive": "Unarchive",
 });
