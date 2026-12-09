@@ -62,6 +62,7 @@ const CSS = `
   /* 归档是独立于 All 列表的区块：与置顶块之间留分隔线，不混进会话列表 */
   :host([data-gbpin="archive"]) { margin-top: 6px; padding-top: 4px; border-top: 1px solid rgba(0,0,0,.10); }
   :host([data-gbpin="archive"][data-theme="dark"]) { border-top-color: rgba(255,255,255,.14); }
+  :host([data-gbpin="toggle"]) { margin-top: 2px; }
   * { box-sizing: border-box; }
   .wrap {
     --fg: #1f1f1f;
@@ -121,6 +122,13 @@ const CSS = `
   .icon-btn svg { width: 14px; height: 14px; }
   .icon-btn.on { color: var(--accent); }
   .empty { padding: 4px 8px 8px; color: var(--fg-dim); font-size: 12px; }
+  .toggle-btn {
+    display: flex; align-items: center; gap: 6px; width: 100%;
+    padding: 5px 8px; border: 0; border-radius: 8px; background: none;
+    color: var(--fg-dim); font: inherit; font-size: 12px; cursor: pointer; text-align: left;
+  }
+  .toggle-btn:hover, .toggle-btn:focus-visible { background: var(--bg-hover); color: var(--fg); outline: none; }
+  .toggle-btn .caret { display: inline-flex; opacity: .85; }
   .pinned-mark { flex: 0 0 auto; color: var(--accent); display: inline-flex; }
   .pinned-mark svg { width: 12px; height: 12px; }
 
@@ -175,6 +183,7 @@ export function mountSidebarPins() {
     slice: { pins: {}, archives: {}, titles: {} },
     pinnedHost: null,
     archiveHost: null,
+    toggleHost: null,
     chipHost: null,
     chipRow: null,
     chipPath: null,
@@ -185,7 +194,6 @@ export function mountSidebarPins() {
     boundRows: new WeakSet(),
     archOpen: false,
     listCollapsed: false,
-    toggleBtn: null,
     scroller: null,
     theme: "light",
     timer: null,
@@ -193,6 +201,7 @@ export function mountSidebarPins() {
     pendingRescan: false,
     pinnedHtml: "",
     archiveHtml: "",
+    toggleHtml: "",
     zeroStreak: 0,
   };
 
@@ -347,7 +356,7 @@ export function mountSidebarPins() {
   }
 
   function ensureHostEl(kind, parent) {
-    let host = kind === "pinned" ? state.pinnedHost : state.archiveHost;
+    let host = kind === "pinned" ? state.pinnedHost : kind === "archive" ? state.archiveHost : state.toggleHost;
     if (host?.isConnected && host.parentElement === parent) return host;
     if (!host) {
       host = doc.createElement("div");
@@ -361,27 +370,33 @@ export function mountSidebarPins() {
       wrap.addEventListener("keydown", onHostKeydown);
     }
     if (kind === "pinned") state.pinnedHost = host;
-    else state.archiveHost = host;
+    else if (kind === "archive") state.archiveHost = host;
+    else state.toggleHost = host;
     return host;
   }
 
-  // 置顶块与归档块都贴在同一处（列表上沿之上），顺序固定为 [置顶][已归档]，
-  // 这样归档不会沉到长列表最底部、被“All”淹没。
+  // 三个块都贴在同一处（列表上沿之上），顺序固定为 [置顶][已归档][收起开关]。
+  // 收起开关不再注入 Gemini 原生的 All/最近 标题，避免挤占原生布局。
   function ensureTopHosts(parent, before) {
     const pinned = ensureHostEl("pinned", parent);
     const archive = ensureHostEl("archive", parent);
+    const toggle = ensureHostEl("toggle", parent);
     const anchor = before || null;
-    const inOrder = pinned.parentElement === parent && pinned.nextElementSibling === archive;
+    const inOrder =
+      pinned.parentElement === parent &&
+      pinned.nextElementSibling === archive &&
+      archive.nextElementSibling === toggle;
     const beforeAnchor = !anchor || Boolean(pinned.compareDocumentPosition(anchor) & 4 /* FOLLOWING */);
     if (!inOrder || !beforeAnchor) {
       try {
         parent.insertBefore(pinned, anchor);
         parent.insertBefore(archive, anchor);
+        parent.insertBefore(toggle, anchor);
       } catch {
         /* 宿主页结构可能正在重渲染，下一轮再试 */
       }
     }
-    return Boolean(state.pinnedHost?.isConnected && state.archiveHost?.isConnected);
+    return Boolean(state.pinnedHost?.isConnected && state.archiveHost?.isConnected && state.toggleHost?.isConnected);
   }
 
   function resolveScroller(row) {
@@ -463,69 +478,14 @@ export function mountSidebarPins() {
   const CHEVRON_SVG =
     '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 
-  function ensureListToggle(scroller, row, rowCount) {
-    const header = findNearestHeader(scroller, row);
-    if (!header) return;
-    let btn = state.toggleBtn;
-    if (!btn) {
-      btn = doc.createElement("span");
-      btn.setAttribute(`data-${NS}-toggle`, "1");
-      btn.setAttribute("role", "button");
-      btn.setAttribute("tabindex", "0");
-      btn.style.cssText =
-        "position:relative;margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;flex:0 0 auto;border-radius:999px;cursor:pointer;opacity:.6;";
-      btn.innerHTML = `${CHEVRON_SVG}<span data-gbp-count style="position:absolute;right:-3px;top:-7px;min-width:14px;padding:0 3px;border-radius:999px;background:var(--gbp-accent,#1a73e8);color:#fff;font-size:9px;line-height:14px;text-align:center;font-weight:600"></span>`;
-      btn.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        toggleListCollapse();
-      });
-      btn.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        event.stopPropagation();
-        toggleListCollapse();
-      });
-      btn.addEventListener("pointerenter", () => {
-        btn.style.opacity = "1";
-      });
-      btn.addEventListener("pointerleave", () => {
-        btn.style.opacity = "0.6";
-      });
-      state.toggleBtn = btn;
-    }
-    if (btn.parentElement !== header) {
-      const display = getComputedStyle(header).display;
-      if (display === "block" || display === "inline") {
-        if (!header.hasAttribute("data-gbp-flex")) {
-          header.setAttribute("data-gbp-flex", display);
-          header.style.display = "flex";
-          header.style.alignItems = "center";
-        }
-      }
-      try {
-        header.appendChild(btn);
-      } catch {
-        return;
-      }
-    }
-    const svg = btn.firstElementChild;
-    const rotate = state.listCollapsed ? "rotate(180deg)" : "none";
-    if (svg && svg.style.transform !== rotate) svg.style.transform = rotate;
-    // 收起态必须一眼看出还有多少会话、怎么展开：箭头常亮 + 数量角标
-    const opacity = state.listCollapsed ? "1" : "0.6";
-    if (btn.style.opacity !== opacity) btn.style.opacity = opacity;
-    const accent = state.theme === "dark" ? "#8ab4f8" : "#1a73e8";
-    if (btn.style.getPropertyValue("--gbp-accent") !== accent) btn.style.setProperty("--gbp-accent", accent);
-    const countEl = btn.querySelector("[data-gbp-count]");
-    const countText = state.listCollapsed && rowCount ? String(rowCount) : "";
-    if (countEl && countEl.textContent !== countText) countEl.textContent = countText;
-    const label = state.listCollapsed
-      ? `${L("pins.expandList")}${rowCount ? `（${rowCount}）` : ""}`
-      : L("pins.collapseList");
-    if (btn.title !== label) {
-      btn.title = label;
-      btn.setAttribute("aria-label", label);
+  // 旧版本把箭头注入了 Gemini 原生的 All/最近 标题行，会挤占原生布局，
+  // 且 Gemini 重渲染后容易错位。这里彻底清理，改由独立区块承载开关。
+  function cleanupLegacyToggle() {
+    for (const btn of doc.querySelectorAll(`[data-${NS}-toggle]`)) btn.remove();
+    for (const header of doc.querySelectorAll("[data-gbp-flex]")) {
+      header.style.display = header.getAttribute("data-gbp-flex") || "";
+      header.style.alignItems = "";
+      header.removeAttribute("data-gbp-flex");
     }
   }
 
@@ -685,6 +645,11 @@ export function mountSidebarPins() {
       apply();
       return;
     }
+    if (act === "toggle-list") {
+      event.preventDefault();
+      toggleListCollapse();
+      return;
+    }
     const item = target.closest?.("[data-path]");
     const path = item?.dataset.path;
     if (!path) return;
@@ -784,6 +749,18 @@ export function mountSidebarPins() {
     </div>`;
   }
 
+  function renderToggleHtml(count) {
+    const collapsed = state.listCollapsed;
+    const label = collapsed ? L("pins.expandList") : L("pins.collapseList");
+    const text = collapsed && count ? `${label}（${count}）` : label;
+    return `<div class="sec toggle-sec">
+      <button class="toggle-btn" data-act="toggle-list" type="button" title="${escapeHtml(text)}" aria-label="${escapeHtml(text)}">
+        <span class="caret" style="transform:${collapsed ? "none" : "rotate(180deg)"}">${CHEVRON_SVG}</span>
+        <span>${escapeHtml(text)}</span>
+      </button>
+    </div>`;
+  }
+
   function syncHost(host, html, kind) {
     if (!host?.shadowRoot) return;
     const wrap = host.shadowRoot.querySelector(".wrap");
@@ -793,7 +770,7 @@ export function mountSidebarPins() {
     if (wrap.dataset.theme !== theme) wrap.dataset.theme = theme;
     if (kind === "archive" && host.dataset.theme !== theme) host.dataset.theme = theme;
     if (kind === "archive" && wrap.dataset.archOpen !== open) wrap.dataset.archOpen = open;
-    const cacheKey = kind === "pinned" ? "pinnedHtml" : "archiveHtml";
+    const cacheKey = kind === "pinned" ? "pinnedHtml" : kind === "archive" ? "archiveHtml" : "toggleHtml";
     if (state[cacheKey] !== html) {
       wrap.innerHTML = html;
       state[cacheKey] = html;
@@ -876,12 +853,12 @@ export function mountSidebarPins() {
       return;
     }
     state.zeroStreak = 0;
-    const scroller = scrollerForCollapse || resolveScroller(firstRow.row);
-    if (scroller) ensureListToggle(scroller, firstRow.row, rows.size);
+    cleanupLegacyToggle();
     if (!ensureHosts(firstRow.row)) return;
 
     syncHost(state.pinnedHost, renderPinnedHtml(), "pinned");
     syncHost(state.archiveHost, renderArchiveHtml(), "archive");
+    syncHost(state.toggleHost, renderToggleHtml(rows.size), "toggle");
   }
 
   function schedule() {
