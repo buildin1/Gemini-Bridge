@@ -11124,8 +11124,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   let pendingVisibleRescan = false;
   let mutateTimer = null;
   let bgConsentTimer = null;
+  let bgConsentPollTimer = null;
 
-  // 后台标签页也要自动处理本 Bridge 的确认卡（跨会话自动允许），但只做最轻的活：
+  // 后台标签页也要自动处理本 Bridge 的确认卡（跨标签页自动允许），但只做最轻的活：
   // 复用 scanWebConsent（精确 DOM 查询 + 指纹去重 + 500ms 冷却），绝不触发 render/锚点同步。
   // 浏览器会节流后台定时器，但 MutationObserver 在后台仍随 DOM 变化触发，故确认卡一挂载即可被捕获。
   function scheduleBgConsentScan() {
@@ -11170,17 +11171,33 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     }
   }, 220);
 
-  const CONSENT_CARD_SELECTOR = "remy-confirmation-card-v2, remy-confirmation-card, [data-preview-consent-card]";
-  const MAX_INSTANT_CONSENT_CHECKS = 24;
+  const CONSENT_CARD_SELECTOR =
+    'remy-confirmation-card-v2, remy-confirmation-card, gem-banner, section.gem-banner-container, .gem-banner-container, [data-test-id="gem-banner-description-slot"], [data-preview-consent-card]';
+  const MAX_INSTANT_CONSENT_CHECKS = 40;
+
+  // 后台兜底轻轮询：防止后台标签页因批量 DOM 插入或按钮异步渲染漏掉确认卡（仅在 hidden && skipWebConsent 时执行一次选择器探测）
+  bgConsentPollTimer = setInterval(() => {
+    if (destroyed || !document.hidden || !state.skipWebConsent) return;
+    try {
+      if (document.querySelector(CONSENT_CARD_SELECTOR)) {
+        scanWebConsent();
+      }
+    } catch {}
+  }, 2000);
+
   const observer = new MutationObserver((records) => {
     if (document.hidden) {
       pendingVisibleRescan = true;
-      // 后台极轻量探测：仅检查新增节点是否可能是网页确认卡，命中才调度一次节流扫描。
-      // 只遍历新增节点（有上限），不碰 render / 锚点 / rAF，避免后台耗性能。
+      // 后台极轻量探测：检查新增节点及父容器是否命中确认卡（含新版 gem-banner 运行命令卡），命中即调度节流扫描。
       if (state.skipWebConsent) {
         let checked = 0;
         outer:
         for (const rec of records) {
+          const t = rec.target;
+          if (t instanceof Element && t.closest?.(CONSENT_CARD_SELECTOR)) {
+            scheduleBgConsentScan();
+            break outer;
+          }
           const added = rec.addedNodes;
           if (!added || !added.length) continue;
           for (let i = 0; i < added.length && checked < MAX_INSTANT_CONSENT_CHECKS; i++) {
@@ -11190,9 +11207,10 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
             if (
               n.tagName === "REMY-CONFIRMATION-CARD-V2" ||
               n.tagName === "REMY-CONFIRMATION-CARD" ||
+              n.tagName === "GEM-BANNER" ||
               n.hasAttribute?.("data-preview-consent-card") ||
               n.matches?.(CONSENT_CARD_SELECTOR) ||
-              (n.childElementCount > 0 && n.childElementCount <= 12 && n.querySelector?.(CONSENT_CARD_SELECTOR))
+              (n.childElementCount > 0 && n.querySelector?.(CONSENT_CARD_SELECTOR))
             ) {
               scheduleBgConsentScan();
               break outer;
@@ -11347,6 +11365,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     document.removeEventListener("visibilitychange", onVisibilityChange);
     observer.disconnect();
     if (bgConsentTimer) clearTimeout(bgConsentTimer);
+    if (bgConsentPollTimer) clearInterval(bgConsentPollTimer);
     pillResizeObserver?.disconnect();
     topResizeObserver?.disconnect();
     if (trackRaf) cancelAnimationFrame(trackRaf);
