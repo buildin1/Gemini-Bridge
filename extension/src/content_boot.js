@@ -166,9 +166,10 @@
     "wallpaper.clear",
   ]);
   try {
-    const [hostMod, prismManifestMod] = await Promise.all([
+    const [hostMod, prismManifestMod, zhCnManifestMod] = await Promise.all([
       import(ext.runtime.getURL("plugin_host.js")),
       import(ext.runtime.getURL("plugins/prism-web/manifest.js")),
+      import(ext.runtime.getURL("plugins/zh-cn-pack/manifest.js")),
     ]);
     pluginHost = hostMod.createPluginHost({
       transportCall: (op, params = {}) => {
@@ -183,6 +184,7 @@
       },
     });
     pluginHost.registerPlugin(prismManifestMod.PRISM_WEB_MANIFEST, { builtin: true });
+    pluginHost.registerPlugin(zhCnManifestMod.ZH_CN_PACK_MANIFEST, { builtin: true });
   } catch (err) {
     console.warn("[Gemini Bridge] 插件宿主初始化失败，已降级为主控制台模式：", err);
   }
