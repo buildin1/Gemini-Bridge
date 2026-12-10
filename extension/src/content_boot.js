@@ -187,6 +187,16 @@
     console.warn("[Gemini Bridge] 插件宿主初始化失败，已降级为主控制台模式：", err);
   }
 
+  // 会话级模型记忆与自动还原：独立模块，解决跨会话切模型串扰问题
+  try {
+    const modelMemMod = await (globalThis.browser?.runtime?.getURL
+      ? import(browser.runtime.getURL("chat_model_memory.js"))
+      : import(chrome.runtime.getURL("chat_model_memory.js")));
+    modelMemMod.mountChatModelMemory?.();
+  } catch (err) {
+    console.warn("[Gemini Bridge] 会话模型记忆模块加载失败：", err);
+  }
+
   // 侧栏「置顶 / 归档」增强：独立模块，失败不影响主控制台
   try {
     const pinsMod = await (globalThis.browser?.runtime?.getURL
