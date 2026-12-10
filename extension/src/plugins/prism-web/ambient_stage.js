@@ -1,74 +1,109 @@
-// Prism Web 全页反重力光学动态画布（原创高性能 Canvas 2D · Shadow DOM 隔离）
+// Prism Web 全页反重力光学动态画布 + Smoked Obsidian 表面分层（原创高性能 Canvas 2D · Shadow DOM 隔离）
 //
-// 视觉 1:1 对齐反重力 UI：
-// 1. 致密等宽 ASCII 字符矩阵场（0-9 A-Z a-z），铺满主画布（新会话页清晰可见，已有会话页平滑压低对比度不抢正文）
-// 2. 底部宽幅深海蓝 / 冷紫地平线柔光（Horizon Glow），从输入框背后向上晕染照亮字符矩阵
+// 视觉与层级 1:1 对齐 Obsidian Prism / 反重力 UI：
+// 1. 真底层渲染（:host z-index: -1，绝不叠加在文字/输入框/侧栏之上，无 screen 蒙雾）：
+//    - 通过单个可逆 <style data-plugin-layout="prism-web-surface"> 将 Gemini 外层画布壳体设为透明，
+//      同时锁定左侧栏为纯色深空黑曜（#09090B 等）、输入框/气泡/代码块为高对比 Smoked Obsidian 切面玻璃；
+//      关闭开关或卸载插件后 100% 还原原生样式。
+// 2. 致密等宽 ASCII 字符矩阵场（0-9 A-Z a-z）：
+//    - 上半部阅读区克制低对比度，确保正文文字 100% 锐利清晰；
+//    - 底部宽幅深海蓝 / 冷紫地平线柔光（Horizon Glow）从输入框背后向上柔和晕染。
 // 3. 实时交互动画：
-//    - 鼠标移动：实时探照光圈 + 局部字符跳变（scramble）
-//    - 实时点击（capture 阶段全局捕获）：立刻爆发清晰可见的阻尼扩散光环 + 波前字符高频刷新与提亮
-//    - 切会话 / 发送消息 / 点击像素伙伴：触发专属扩散脉冲波
+//    - 鼠标移动：局部柔和探照光圈 + 轻微字符跳变
+//    - 实时点击（capture 阶段全局捕获）：立刻爆发阻尼扩散光学波纹 + 波前字符切变
+//    - 切会话 / 切状态：触发地平线呼吸脉冲
 // 4. 极致性能架构：
-//    - 静态致密矩阵预渲染到离屏 Canvas（baseCanvas），主循环 0 全屏字符遍历
-//    - 每帧仅重绘：地平线柔光 + 贴合离屏基底层 + 鼠标光圈/活跃波纹带覆盖的局部格点
-//    - DPR 上限 1.5；document.hidden 自动停帧（0fps）；静默期自动降帧；尊重 prefers-reduced-motion
+//    - 离屏静态矩阵预渲染（baseCanvas），每帧 0 全屏字符遍历
+//    - DPR 上限 1.5；document.hidden 自动停帧；会话页静默期真 0fps 休眠；尊重 prefers-reduced-motion
 
 const CHAR_POOL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 const CELL_W = 13;
 const CELL_H = 19;
-const MAX_RIPPLES = 12;
+const MAX_RIPPLES = 10;
+
+const SURFACE_STYLE_ATTR = "data-plugin-layout";
+const SURFACE_STYLE_VAL = "prism-web-surface";
 
 const THEME_OPTICS = Object.freeze({
   obsidian: Object.freeze({
     kind: "dark",
-    blend: "screen",
-    horizonCore: [56, 128, 245],   // 反重力深海星蓝
-    horizonMid: [118, 96, 242],    // 曜石冷紫过渡
-    baseGlyph: [148, 168, 212],    // 低对比度冷灰蓝字符
-    activeGlyph: [188, 224, 255],  // 波纹/鼠标高光冰蓝白字符
-    ringColor: [110, 178, 255],    // 点击波纹光环色
-    baseAlphaHome: 0.24,
-    baseAlphaChat: 0.13,
-    horizonAlphaHome: 0.34,
-    horizonAlphaChat: 0.20,
-  }),
-  warm: Object.freeze({
-    kind: "dark",
-    blend: "screen",
-    horizonCore: [214, 152, 92],
-    horizonMid: [186, 124, 96],
-    baseGlyph: [204, 180, 152],
-    activeGlyph: [255, 232, 198],
-    ringColor: [232, 184, 132],
-    baseAlphaHome: 0.22,
-    baseAlphaChat: 0.12,
+    canvasBg: "#0E0E11",
+    sidebarBg: "#09090B",
+    sidebarBorder: "rgba(255, 255, 255, 0.065)",
+    composerBg: "rgba(16, 16, 21, 0.94)",
+    composerBorder: "rgba(255, 255, 255, 0.105)",
+    composerHighlight: "inset 0 1px 0 rgba(255, 255, 255, 0.085), 0 18px 42px -12px rgba(0, 0, 0, 0.72)",
+    cardBg: "rgba(20, 20, 27, 0.92)",
+    cardBorder: "rgba(255, 255, 255, 0.075)",
+    horizonCore: [52, 120, 238],
+    horizonMid: [112, 92, 236],
+    baseGlyph: [152, 170, 206],
+    activeGlyph: [192, 224, 255],
+    ringColor: [108, 174, 255],
+    baseAlphaHome: 0.145,
+    baseAlphaChat: 0.065,
     horizonAlphaHome: 0.30,
     horizonAlphaChat: 0.18,
   }),
+  warm: Object.freeze({
+    kind: "dark",
+    canvasBg: "#141413",
+    sidebarBg: "#10100F",
+    sidebarBorder: "rgba(255, 248, 236, 0.065)",
+    composerBg: "rgba(22, 21, 19, 0.94)",
+    composerBorder: "rgba(255, 248, 236, 0.10)",
+    composerHighlight: "inset 0 1px 0 rgba(255, 248, 236, 0.08), 0 18px 40px -12px rgba(0, 0, 0, 0.68)",
+    cardBg: "rgba(27, 25, 23, 0.92)",
+    cardBorder: "rgba(255, 248, 236, 0.075)",
+    horizonCore: [204, 146, 88],
+    horizonMid: [178, 118, 92],
+    baseGlyph: [196, 176, 152],
+    activeGlyph: [252, 228, 196],
+    ringColor: [224, 176, 128],
+    baseAlphaHome: 0.135,
+    baseAlphaChat: 0.06,
+    horizonAlphaHome: 0.26,
+    horizonAlphaChat: 0.15,
+  }),
   crystal: Object.freeze({
     kind: "light",
-    blend: "multiply",
-    horizonCore: [76, 110, 236],
-    horizonMid: [120, 148, 242],
-    baseGlyph: [82, 102, 156],
-    activeGlyph: [48, 76, 206],
-    ringColor: [76, 110, 236],
-    baseAlphaHome: 0.14,
-    baseAlphaChat: 0.08,
-    horizonAlphaHome: 0.18,
-    horizonAlphaChat: 0.11,
+    canvasBg: "#F4F7FB",
+    sidebarBg: "#E8EEF6",
+    sidebarBorder: "rgba(26, 42, 74, 0.09)",
+    composerBg: "rgba(255, 255, 255, 0.95)",
+    composerBorder: "rgba(26, 42, 74, 0.12)",
+    composerHighlight: "inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 14px 34px -12px rgba(18, 32, 64, 0.14)",
+    cardBg: "rgba(255, 255, 255, 0.93)",
+    cardBorder: "rgba(26, 42, 74, 0.09)",
+    horizonCore: [76, 112, 236],
+    horizonMid: [122, 148, 242],
+    baseGlyph: [88, 108, 156],
+    activeGlyph: [52, 82, 206],
+    ringColor: [76, 112, 236],
+    baseAlphaHome: 0.11,
+    baseAlphaChat: 0.055,
+    horizonAlphaHome: 0.16,
+    horizonAlphaChat: 0.095,
   }),
   alabaster: Object.freeze({
     kind: "light",
-    blend: "multiply",
+    canvasBg: "#F6F4EE",
+    sidebarBg: "#EBE6DC",
+    sidebarBorder: "rgba(56, 46, 34, 0.09)",
+    composerBg: "rgba(255, 254, 250, 0.95)",
+    composerBorder: "rgba(56, 46, 34, 0.12)",
+    composerHighlight: "inset 0 1px 0 rgba(255, 254, 250, 0.96), 0 14px 32px -12px rgba(48, 38, 24, 0.13)",
+    cardBg: "rgba(255, 254, 250, 0.93)",
+    cardBorder: "rgba(56, 46, 34, 0.09)",
     horizonCore: [124, 100, 184],
     horizonMid: [164, 130, 102],
-    baseGlyph: [112, 96, 138],
+    baseGlyph: [116, 100, 138],
     activeGlyph: [98, 72, 168],
     ringColor: [124, 100, 184],
-    baseAlphaHome: 0.13,
-    baseAlphaChat: 0.075,
-    horizonAlphaHome: 0.16,
-    horizonAlphaChat: 0.10,
+    baseAlphaHome: 0.105,
+    baseAlphaChat: 0.05,
+    horizonAlphaHome: 0.14,
+    horizonAlphaChat: 0.085,
   }),
 });
 
@@ -77,7 +112,7 @@ const STAGE_CSS = `
     all: initial;
     position: fixed;
     inset: 0;
-    z-index: 2;
+    z-index: -1;
     pointer-events: none;
     overflow: hidden;
   }
@@ -103,6 +138,67 @@ const STAGE_CSS = `
   }
 `;
 
+function buildSurfaceCss(opt) {
+  return `
+    /* Prism Web Smoked Obsidian 光学底板（关闭开关或卸载插件自动移除） */
+    html {
+      background-color: ${opt.canvasBg} !important;
+    }
+    body,
+    chat-app,
+    bard-sidenav-container,
+    mat-sidenav-container,
+    .mat-drawer-container,
+    .mat-drawer-content,
+    bard-sidenav-content,
+    chat-window,
+    chat-window-content,
+    main,
+    infinite-scroller,
+    .chat-history,
+    .conversation-container,
+    zero-state-v2,
+    bard-zero-state,
+    .zero-state-container,
+    .bottom-container,
+    .input-area-container,
+    input-container,
+    hallucination-disclaimer,
+    bard-header,
+    header,
+    top-bar-actions {
+      background: transparent !important;
+      background-color: transparent !important;
+    }
+    /* 左侧边栏：纯色深空底板 + 1px 锐利分割线，杜绝字符矩阵渗入侧栏 */
+    bard-sidenav,
+    side-navigation-v2,
+    mat-sidenav,
+    .mat-drawer {
+      background-color: ${opt.sidebarBg} !important;
+      border-right: 1px solid ${opt.sidebarBorder} !important;
+    }
+    /* 输入胶囊：Smoked Obsidian 切面磨砂玻璃，高对比确保输入文字锐利清晰 */
+    input-area-v2,
+    .text-input-field,
+    .input-area-v2 {
+      background: ${opt.composerBg} !important;
+      backdrop-filter: blur(20px) saturate(130%) !important;
+      -webkit-backdrop-filter: blur(20px) saturate(130%) !important;
+      border: 1px solid ${opt.composerBorder} !important;
+      box-shadow: ${opt.composerHighlight} !important;
+    }
+    /* 用户气泡与代码块：高对比度曜石卡片底面 */
+    .user-query-bubble-with-background,
+    code-block,
+    .code-block,
+    pre {
+      background-color: ${opt.cardBg} !important;
+      border-color: ${opt.cardBorder} !important;
+    }
+  `;
+}
+
 function prefersReducedMotion() {
   try {
     return Boolean(globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
@@ -115,7 +211,6 @@ function rgba(rgb, alpha) {
   return `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${Math.max(0, Math.min(1, alpha)).toFixed(3)})`;
 }
 
-// 确定性伪随机哈希，保证同格点基础字符稳定不乱闪，波纹经过时再按时间相位切变
 function hashInt(n) {
   let x = (n | 0) ^ 0x9e3779b9;
   x = Math.imul(x ^ (x >>> 16), 0x85ebca6b);
@@ -128,13 +223,14 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
   let wrapEl = null;
   let canvasEl = null;
   let g = null;
+  let surfaceStyleEl = null;
 
-  // 离屏静态字符基底层（resize 或切换主题时重建一次）
   let baseCanvas = null;
   let baseCols = 0;
   let baseRows = 0;
   let baseThemeId = "";
 
+  let surfaceEnabled = false;
   let enabled = false;
   let busy = false;
   let layout = {
@@ -172,11 +268,39 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
     return THEME_OPTICS[preset?.id] || THEME_OPTICS.obsidian;
   }
 
+  function syncSurfaceStyle() {
+    if (typeof document === "undefined" || !document.head) return;
+    if (!surfaceEnabled) {
+      if (surfaceStyleEl) {
+        try {
+          surfaceStyleEl.remove();
+        } catch {}
+        surfaceStyleEl = null;
+      }
+      const stray = document.head.querySelector(`style[${SURFACE_STYLE_ATTR}="${SURFACE_STYLE_VAL}"]`);
+      if (stray) {
+        try {
+          stray.remove();
+        } catch {}
+      }
+      return;
+    }
+    if (!surfaceStyleEl || !surfaceStyleEl.isConnected) {
+      surfaceStyleEl = document.head.querySelector(`style[${SURFACE_STYLE_ATTR}="${SURFACE_STYLE_VAL}"]`);
+      if (!surfaceStyleEl) {
+        surfaceStyleEl = document.createElement("style");
+        surfaceStyleEl.setAttribute(SURFACE_STYLE_ATTR, SURFACE_STYLE_VAL);
+        document.head.appendChild(surfaceStyleEl);
+      }
+    }
+    surfaceStyleEl.textContent = buildSurfaceCss(getOptics());
+  }
+
   function isAnimated() {
     return enabled && getMotion() && !prefersReducedMotion();
   }
 
-  function addRipple(clientX, clientY, strength = 1.0, maxRadius = 420, customColor = null) {
+  function addRipple(clientX, clientY, strength = 1.0, maxRadius = 400, customColor = null) {
     if (!enabled || !wrapEl) return;
     const x = clientX - (layout.sidebarRight || 0);
     const y = clientY;
@@ -187,7 +311,7 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
       bornAt: performance.now(),
       strength,
       maxRadius,
-      speed: 360 + strength * 120,
+      speed: 350 + strength * 110,
       color: customColor,
     });
     if (ripples.length > MAX_RIPPLES) {
@@ -196,18 +320,18 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
     ensureLoopRunning();
   }
 
-  function triggerHorizonPulse(strength = 0.85) {
+  function triggerHorizonPulse(strength = 0.78) {
     const sidebar = layout.sidebarRight || 0;
     const cx = layout.pillRect
       ? layout.pillRect.left + layout.pillRect.width / 2
       : sidebar + Math.max(200, (layout.vw - sidebar) / 2);
     const cy = layout.pillRect
       ? layout.pillRect.top + layout.pillRect.height / 2
-      : layout.vh * 0.88;
-    addRipple(cx, cy, strength, Math.max(460, Math.min(width, height) * 0.72));
+      : layout.vh * 0.90;
+    addRipple(cx, cy, strength, Math.max(420, Math.min(width, height) * 0.68));
   }
 
-  // 构建离屏致密 ASCII 矩阵基底层（只在尺寸或主题变化时执行，极大节省每帧 CPU）
+  // 构建离屏致密 ASCII 矩阵基底层：上轻下沉，阅读区克制低噪声，底部地平线处层次饱满
   function rebuildBaseMatrix() {
     if (width <= 0 || height <= 0) return;
     const opt = getOptics();
@@ -231,22 +355,21 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
     bg.textBaseline = "middle";
 
     const cx = width * 0.5;
-    const cy = height * 0.62;
     const poolLen = CHAR_POOL.length;
 
     for (let r = 0; r < baseRows; r++) {
       const y = r * CELL_H + CELL_H * 0.5;
-      const dy = (y - cy) / (height * 0.78);
+      const yn = y / Math.max(1, height);
+      // 垂直阅读衰减：顶部 0.34 -> 中部 0.58 -> 底部地平线 1.0，正文区清爽通透
+      const verticalWeight = 0.34 + Math.pow(yn, 1.55) * 0.66;
       for (let c = 0; c < baseCols; c++) {
         const x = c * CELL_W + CELL_W * 0.5;
-        const dx = (x - cx) / (width * 0.65);
-        // 自然柔和的边缘衰减 + 底部微提亮，还原反重力深邃矩阵层次
-        const radial = Math.max(0.14, 1 - (dx * dx + dy * dy) * 0.58);
+        const dx = (x - cx) / (width * 0.62);
+        const horizWeight = Math.max(0.28, 1 - dx * dx * 0.42);
         const h = hashInt(r * 7919 + c * 104729);
-        // 轻微错落灰度，打破机械感
-        const grain = 0.68 + ((h & 255) / 255) * 0.45;
+        const grain = 0.66 + ((h & 255) / 255) * 0.44;
         const ch = CHAR_POOL[h % poolLen];
-        bg.fillStyle = rgba(opt.baseGlyph, radial * grain);
+        bg.fillStyle = rgba(opt.baseGlyph, verticalWeight * horizWeight * grain);
         bg.fillText(ch, x, y);
       }
     }
@@ -273,12 +396,6 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
     rebuildBaseMatrix();
   }
 
-  function syncBlendMode() {
-    if (!wrapEl) return;
-    const opt = getOptics();
-    wrapEl.style.mixBlendMode = opt.blend;
-  }
-
   function drawFrame(now, staticOnly = false) {
     if (!g || width <= 0 || height <= 0) return;
     const opt = getOptics();
@@ -298,27 +415,25 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
 
     const sidebar = Math.max(0, Math.round(layout.sidebarRight || 0));
     const centerX = layout.pillRect
-      ? Math.max(100, Math.min(width - 100, layout.pillRect.left + layout.pillRect.width / 2 - sidebar))
+      ? Math.max(120, Math.min(width - 120, layout.pillRect.left + layout.pillRect.width / 2 - sidebar))
       : width * 0.5;
-    const horizonY = layout.pillRect
-      ? Math.min(height * 0.98, Math.max(height * 0.72, layout.pillRect.top + 30))
-      : height * 0.90;
+    const horizonY = height * 0.96;
 
-    // 1. 底部宽幅深海蓝 / 冷紫地平线柔光（Horizon Glow）
-    const breathe = staticOnly ? 0 : Math.sin(t * (0.85 + busyBlend * 0.9)) * 0.06;
+    // 1. 底部宽幅深海蓝 / 冷紫地平线柔光（Horizon Glow，从页面底部向上柔和渐隐）
+    const breathe = staticOnly ? 0 : Math.sin(t * (0.75 + busyBlend * 0.85)) * 0.05;
     const hAlpha =
-      (opt.horizonAlphaChat + (opt.horizonAlphaHome - opt.horizonAlphaChat) * homeBlend + 0.10 * busyBlend) *
+      (opt.horizonAlphaChat + (opt.horizonAlphaHome - opt.horizonAlphaChat) * homeBlend + 0.08 * busyBlend) *
       (1 + breathe);
-    const rx = Math.max(420, width * (0.58 + 0.08 * homeBlend));
-    const ry = Math.max(220, height * (0.34 + 0.14 * homeBlend));
+    const rx = Math.max(460, width * (0.62 + 0.08 * homeBlend));
+    const ry = Math.max(210, height * (0.28 + 0.14 * homeBlend));
 
     g.save();
     g.translate(centerX, horizonY);
     g.scale(1, ry / rx);
     const hGrad = g.createRadialGradient(0, 0, rx * 0.02, 0, 0, rx);
     hGrad.addColorStop(0, rgba(opt.horizonCore, hAlpha));
-    hGrad.addColorStop(0.42, rgba(opt.horizonMid, hAlpha * 0.52));
-    hGrad.addColorStop(0.76, rgba(opt.horizonCore, hAlpha * 0.14));
+    hGrad.addColorStop(0.42, rgba(opt.horizonMid, hAlpha * 0.46));
+    hGrad.addColorStop(0.76, rgba(opt.horizonCore, hAlpha * 0.12));
     hGrad.addColorStop(1, rgba(opt.horizonCore, 0));
     g.fillStyle = hGrad;
     g.beginPath();
@@ -326,7 +441,7 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
     g.fill();
     g.restore();
 
-    // 2. 合成离屏致密 ASCII 矩阵基底层（单次 drawImage，零 CPU 循环）
+    // 2. 合成离屏致密 ASCII 矩阵基底层（单次 drawImage，零 CPU 遍历）
     if (baseCanvas) {
       const baseAlpha = opt.baseAlphaChat + (opt.baseAlphaHome - opt.baseAlphaChat) * homeBlend;
       g.save();
@@ -340,76 +455,72 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
     // 清理过期波纹
     for (let i = ripples.length - 1; i >= 0; i--) {
       const ageSec = (now - ripples[i].bornAt) * 0.001;
-      if (ageSec * ripples[i].speed > ripples[i].maxRadius + 90) {
+      if (ageSec * ripples[i].speed > ripples[i].maxRadius + 80) {
         ripples.splice(i, 1);
       }
     }
 
-    // 新会话页闲置每 5.5s 从底部地平线轻涌一道柔和环境波
-    if (layout.isHomeMode && now - lastAmbientPulseAt > 5500 && ripples.length < 2) {
+    // 新会话页闲置每 6.5s 从底部地平线轻涌一道柔和环境波
+    if (layout.isHomeMode && now - lastAmbientPulseAt > 6500 && ripples.length < 2) {
       lastAmbientPulseAt = now;
       ripples.push({
         x: centerX,
-        y: horizonY - 12,
+        y: horizonY - 20,
         bornAt: now,
-        strength: 0.45,
-        maxRadius: Math.max(420, Math.min(width, height) * 0.65),
-        speed: 190,
+        strength: 0.36,
+        maxRadius: Math.max(400, Math.min(width, height) * 0.62),
+        speed: 175,
         color: null,
       });
     }
 
-    const pointerFresh = pointer.active && now - pointer.lastAt < 2400;
+    const pointerFresh = pointer.active && now - pointer.lastAt < 2200;
     const px = pointer.x - sidebar;
     const py = pointer.y;
 
-    // 3. 绘制实时点击波纹光环（清晰柔和的光学冲击波）
+    // 3. 绘制实时点击波纹光环
     for (let i = 0; i < ripples.length; i++) {
       const rp = ripples[i];
       const ageSec = (now - rp.bornAt) * 0.001;
       const curR = ageSec * rp.speed;
       const progress = curR / rp.maxRadius;
       if (progress >= 1.05 || curR < 2) continue;
-      const damp = Math.pow(Math.max(0, 1 - progress), 1.35);
+      const damp = Math.pow(Math.max(0, 1 - progress), 1.4);
       const ringRgb = rp.color || opt.ringColor;
 
-      // 柔和外光带
       const ringGrad = g.createRadialGradient(
         rp.x,
         rp.y,
-        Math.max(0, curR - 46),
+        Math.max(0, curR - 42),
         rp.x,
         rp.y,
-        curR + 24
+        curR + 22
       );
       ringGrad.addColorStop(0, rgba(ringRgb, 0));
-      ringGrad.addColorStop(0.62, rgba(ringRgb, 0.24 * damp * rp.strength));
-      ringGrad.addColorStop(0.84, rgba(opt.activeGlyph, 0.14 * damp * rp.strength));
+      ringGrad.addColorStop(0.62, rgba(ringRgb, 0.20 * damp * rp.strength));
+      ringGrad.addColorStop(0.84, rgba(opt.activeGlyph, 0.11 * damp * rp.strength));
       ringGrad.addColorStop(1, rgba(ringRgb, 0));
       g.fillStyle = ringGrad;
       g.beginPath();
-      g.arc(rp.x, rp.y, curR + 24, 0, Math.PI * 2);
+      g.arc(rp.x, rp.y, curR + 22, 0, Math.PI * 2);
       g.fill();
 
-      // 精细波前光环线
-      g.strokeStyle = rgba(opt.activeGlyph, 0.34 * damp * rp.strength);
-      g.lineWidth = 1.25;
+      g.strokeStyle = rgba(opt.activeGlyph, 0.28 * damp * rp.strength);
+      g.lineWidth = 1.15;
       g.beginPath();
       g.arc(rp.x, rp.y, curR, 0, Math.PI * 2);
       g.stroke();
     }
 
-    // 4. 局部脏区高亮字符与实时字符跳变（仅遍历鼠标光圈 & 活跃波纹带覆盖的格点）
+    // 4. 局部脏区高亮字符与实时字符跳变
     if (pointerFresh || ripples.length > 0) {
       g.font = '600 10.5px ui-monospace, "Cascadia Mono", "JetBrains Mono", "SFMono-Regular", Consolas, monospace';
       g.textAlign = "center";
       g.textBaseline = "middle";
       const poolLen = CHAR_POOL.length;
-      const timeStep = Math.floor(now / 55); // 波前字符 ~18Hz 跳变，清晰流畅
+      const timeStep = Math.floor(now / 58);
 
-      // 收集需要点亮的局部格点，避免重叠重复绘制
       const activeCells = new Map();
-
       const boostCell = (r, c, energy, rgb) => {
         if (r < 0 || r >= baseRows || c < 0 || c >= baseCols || energy <= 0.04) return;
         const key = r * 10000 + c;
@@ -419,14 +530,13 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
         }
       };
 
-      // 4a. 鼠标近场探照光圈
-      if (pointerFresh && px >= -160 && px <= width + 160 && py >= -160 && py <= height + 160) {
-        const rad = 165;
+      if (pointerFresh && px >= -140 && px <= width + 140 && py >= -140 && py <= height + 140) {
+        const rad = 148;
         const c0 = Math.max(0, Math.floor((px - rad) / CELL_W));
         const c1 = Math.min(baseCols - 1, Math.ceil((px + rad) / CELL_W));
         const r0 = Math.max(0, Math.floor((py - rad) / CELL_H));
         const r1 = Math.min(baseRows - 1, Math.ceil((py + rad) / CELL_H));
-        const fadeOut = Math.max(0, 1 - Math.max(0, now - pointer.lastAt - 800) / 1600);
+        const fadeOut = Math.max(0, 1 - Math.max(0, now - pointer.lastAt - 700) / 1500);
         for (let r = r0; r <= r1; r++) {
           const cyCell = r * CELL_H + CELL_H * 0.5;
           const dy = cyCell - py;
@@ -436,22 +546,21 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
             const d2 = dx * dx + dy * dy;
             if (d2 < rad * rad) {
               const dist = Math.sqrt(d2);
-              const e = Math.pow(1 - dist / rad, 1.8) * 0.72 * fadeOut;
+              const e = Math.pow(1 - dist / rad, 1.9) * 0.54 * fadeOut;
               boostCell(r, c, e, opt.activeGlyph);
             }
           }
         }
       }
 
-      // 4b. 点击波纹环带（只遍历环带外接矩形，且跳过环内空心区域）
       for (let i = 0; i < ripples.length; i++) {
         const rp = ripples[i];
         const ageSec = (now - rp.bornAt) * 0.001;
         const curR = ageSec * rp.speed;
         const progress = curR / rp.maxRadius;
         if (progress >= 1.05) continue;
-        const damp = Math.pow(Math.max(0, 1 - progress), 1.15);
-        const bandW = 54;
+        const damp = Math.pow(Math.max(0, 1 - progress), 1.2);
+        const bandW = 48;
         const outerR = curR + bandW;
         const innerR = Math.max(0, curR - bandW);
         const outerR2 = outerR * outerR;
@@ -475,21 +584,19 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
             const band = Math.abs(dist - curR);
             if (band < bandW) {
               const wave = Math.cos((band / bandW) * (Math.PI * 0.5));
-              boostCell(r, c, wave * wave * damp * rp.strength * 0.95, rgb);
+              boostCell(r, c, wave * wave * damp * rp.strength * 0.78, rgb);
             }
           }
         }
       }
 
-      // 渲染局部高亮与扰动字符
-      const boostScale = 0.65 + 0.35 * homeBlend;
+      const boostScale = 0.52 + 0.34 * homeBlend;
       for (const cell of activeCells.values()) {
         const x = cell.c * CELL_W + CELL_W * 0.5;
         const y = cell.r * CELL_H + CELL_H * 0.5;
-        // 能量越高，字符越活跃切变
-        const scrambleSeed = cell.energy > 0.28 ? timeStep : Math.floor(timeStep / 3);
+        const scrambleSeed = cell.energy > 0.24 ? timeStep : Math.floor(timeStep / 3);
         const idx = hashInt(cell.r * 7919 + cell.c * 104729 + scrambleSeed * 31) % poolLen;
-        g.fillStyle = rgba(cell.rgb, Math.min(0.88, cell.energy * boostScale));
+        g.fillStyle = rgba(cell.rgb, Math.min(0.72, cell.energy * boostScale));
         g.fillText(CHAR_POOL[idx], x, y);
       }
     }
@@ -502,12 +609,19 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
       drawFrame(now, true);
       return;
     }
-    const active =
-      ripples.length > 0 ||
+    const pointerFresh = pointer.active && now - pointer.lastAt < 2200;
+    const settling =
       Math.abs(homeBlend - (layout.isHomeMode ? 1 : 0)) > 0.01 ||
-      (pointer.active && now - pointer.lastAt < 2400) ||
-      busy;
-    const minInterval = active ? 16 : layout.isHomeMode ? 33 : 66;
+      Math.abs(busyBlend - (busy ? 1 : 0)) > 0.01;
+    const active = ripples.length > 0 || settling || pointerFresh || busy;
+
+    // 会话页静默期真 0fps 休眠（画完最后一帧即停止 rAF，下次交互立刻唤醒）
+    if (!active && !layout.isHomeMode) {
+      drawFrame(now, true);
+      return;
+    }
+
+    const minInterval = active ? 16 : 42;
     if (now - lastFrameAt >= minInterval) {
       lastFrameAt = now;
       drawFrame(now, false);
@@ -539,10 +653,9 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
       pointer.lastAt = performance.now();
       ensureLoopRunning();
     };
-    // 捕获阶段监听，确保点页面任意按钮/输入框/空白处都能 100% 触发实时点击波纹
     onDown = (ev) => {
       if (isAnimated()) {
-        addRipple(ev.clientX, ev.clientY, layout.isHomeMode ? 1.15 : 0.85, 420);
+        addRipple(ev.clientX, ev.clientY, layout.isHomeMode ? 1.05 : 0.78, 400);
       }
     };
     onResize = () => {
@@ -589,13 +702,12 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
 
   function mount() {
     if (slotHandle) {
-      syncBlendMode();
       resizeCanvas();
       ensureLoopRunning();
       return;
     }
     startTime = performance.now();
-    lastAmbientPulseAt = startTime - 3500;
+    lastAmbientPulseAt = startTime - 4000;
     slotHandle = ctx.ui.registerSlot("overlay", ({ shadow, container }) => {
       const style = document.createElement("style");
       style.textContent = STAGE_CSS;
@@ -609,7 +721,6 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
       container.replaceChildren(wrapEl);
 
       g = typeof canvasEl.getContext === "function" ? canvasEl.getContext("2d") : null;
-      syncBlendMode();
       resizeCanvas();
       bindGlobalListeners();
       ensureLoopRunning();
@@ -647,6 +758,10 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
   }
 
   return {
+    setSurfaceEnabled(next) {
+      surfaceEnabled = Boolean(next);
+      syncSurfaceStyle();
+    },
     setEnabled(next) {
       enabled = Boolean(next);
       if (enabled) mount();
@@ -660,7 +775,7 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
       if (enabled && wrapEl) {
         resizeCanvas();
         if ((modeChanged || pathChanged) && isAnimated()) {
-          triggerHorizonPulse(nextLayout.isHomeMode ? 0.95 : 0.78);
+          triggerHorizonPulse(nextLayout.isHomeMode ? 0.85 : 0.68);
         }
         ensureLoopRunning();
       }
@@ -670,10 +785,10 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
       if (enabled) ensureLoopRunning();
     },
     pulseAt(clientX, clientY, strength = 1.0, customColor = null) {
-      if (isAnimated()) addRipple(clientX, clientY, strength, 420, customColor);
+      if (isAnimated()) addRipple(clientX, clientY, strength, 400, customColor);
     },
     refreshTheme() {
-      syncBlendMode();
+      syncSurfaceStyle();
       if (enabled) {
         rebuildBaseMatrix();
         ensureLoopRunning();
@@ -681,6 +796,8 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
     },
     dispose() {
       enabled = false;
+      surfaceEnabled = false;
+      syncSurfaceStyle();
       unmount();
     },
   };

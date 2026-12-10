@@ -29,7 +29,6 @@ const RUNTIME_FILES = [
   "panel.js",
   "plugin_host.js",
   "plugins/prism-web/ambient_stage.js",
-  "plugins/prism-web/companion.js",
   "plugins/prism-web/home_workbench.js",
   "plugins/prism-web/index.js",
   "plugins/prism-web/manifest.js",

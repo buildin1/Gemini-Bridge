@@ -19,7 +19,7 @@ const WALLPAPER_CSS = `
     all: initial;
     position: fixed;
     inset: 0;
-    z-index: 1;
+    z-index: -2;
     pointer-events: none;
     overflow: hidden;
   }
@@ -100,8 +100,7 @@ export function createWallpaperController({ ctx, getPreset = null }) {
 
   function syncThemeAndBounds() {
     if (!rootEl) return;
-    const isLight = getPreset?.()?.kind === "light";
-    rootEl.style.mixBlendMode = isLight ? "multiply" : "screen";
+    rootEl.style.mixBlendMode = "normal";
     rootEl.style.left = `${Math.max(0, Math.round(sidebarRight || 0))}px`;
   }
 

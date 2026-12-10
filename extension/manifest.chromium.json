@@ -50,7 +50,6 @@
         "plugins/prism-web/ambient_stage.js",
         "plugins/prism-web/home_workbench.js",
         "plugins/prism-web/telemetry_panel.js",
-        "plugins/prism-web/companion.js",
         "plugins/prism-web/wallpaper.js",
         "plugins/prism-web/sidebar_partitions.js",
         "icons/icon.svg",

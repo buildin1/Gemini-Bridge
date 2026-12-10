@@ -1,7 +1,6 @@
 // Prism Web 插件入口（实现标准 mount / update / unmount 生命周期）
 
 import { createAmbientStageController } from "./ambient_stage.js";
-import { createCompanionController } from "./companion.js";
 import { createHomeWorkbenchController } from "./home_workbench.js";
 import { createSidebarPartitionsController } from "./sidebar_partitions.js";
 import { createTelemetryPanelController } from "./telemetry_panel.js";
@@ -20,7 +19,6 @@ const DEFAULT_CONFIG = Object.freeze({
   homeWorkbench: true,
   ambientCanvas: true,
   springMotion: true,
-  companionEnabled: true,
   partitionsEnabled: true,
   wallpaper: {
     enabled: false,
@@ -196,8 +194,6 @@ function mergeConfig(stored) {
     homeWorkbench: s.homeWorkbench !== undefined ? Boolean(s.homeWorkbench) : DEFAULT_CONFIG.homeWorkbench,
     ambientCanvas: s.ambientCanvas !== undefined ? Boolean(s.ambientCanvas) : DEFAULT_CONFIG.ambientCanvas,
     springMotion: s.springMotion !== undefined ? Boolean(s.springMotion) : DEFAULT_CONFIG.springMotion,
-    companionEnabled:
-      s.companionEnabled !== undefined ? Boolean(s.companionEnabled) : DEFAULT_CONFIG.companionEnabled,
     partitionsEnabled:
       s.partitionsEnabled !== undefined ? Boolean(s.partitionsEnabled) : DEFAULT_CONFIG.partitionsEnabled,
     wallpaper: {
@@ -239,19 +235,6 @@ export async function mount(ctx) {
     onOpenFullModal: () => telemetry.open(),
   });
 
-  const companion = createCompanionController({
-    ctx,
-    getPreset,
-    getMotion,
-    onOpenTelemetry: () => telemetry.open(),
-    onPulse: (x, y, strength, color) => ambient.pulseAt(x, y, strength, color),
-    onDisable: async () => {
-      config = { ...config, companionEnabled: false };
-      await ctx.storage.set("config", "main", config);
-      renderSettings();
-    },
-  });
-
   const wallpaper = createWallpaperController({ ctx, getPreset });
 
   const partitions = createSidebarPartitionsController({
@@ -282,22 +265,20 @@ export async function mount(ctx) {
     ambient.refreshTheme();
     homeWorkbench.refreshTheme();
     telemetry.refreshTheme();
-    companion.refreshTheme();
     wallpaper.refreshTheme();
     partitions.refreshTheme();
   }
 
   function applyAllFeatures() {
     applyThemeEverywhere();
+    ambient.setSurfaceEnabled(config.opticalTheme || config.ambientCanvas || config.wallpaper.enabled);
     ambient.setEnabled(config.ambientCanvas);
     homeWorkbench.setEnabled(config.homeWorkbench);
-    companion.setEnabled(config.companionEnabled);
     partitions.setEnabled(config.partitionsEnabled);
     wallpaper.apply(config.wallpaper);
     if (hostLayout) {
       ambient.updateLayout(hostLayout);
       homeWorkbench.updateLayout(hostLayout);
-      companion.updateLayout(hostLayout);
       wallpaper.updateLayout(hostLayout);
     }
   }
@@ -406,9 +387,6 @@ export async function mount(ctx) {
     const rowSpring = addToggleRow(t("prism.settings.springMotion"), config.springMotion, (v) =>
       saveConfig({ ...config, springMotion: v })
     );
-    const rowPet = addToggleRow(t("prism.settings.companion"), config.companionEnabled, (v) =>
-      saveConfig({ ...config, companionEnabled: v })
-    );
     const rowPart = addToggleRow(t("prism.settings.partitions"), config.partitionsEnabled, (v) =>
       saveConfig({ ...config, partitionsEnabled: v })
     );
@@ -469,7 +447,7 @@ export async function mount(ctx) {
     }
     wpRow.append(wpLeft, wpActs);
 
-    root.append(head, swatches, rowOptical, rowHome, rowAmbient, rowSpring, rowPet, rowPart, wpRow);
+    root.append(head, swatches, rowOptical, rowHome, rowAmbient, rowSpring, rowPart, wpRow);
 
     if (config.wallpaper.enabled) {
       const sliders = document.createElement("div");
@@ -522,7 +500,6 @@ export async function mount(ctx) {
     hostLayout = nextLayout || null;
     ambient.updateLayout(hostLayout);
     homeWorkbench.updateLayout(hostLayout);
-    companion.updateLayout(hostLayout);
     wallpaper.updateLayout(hostLayout);
   });
 
@@ -535,7 +512,6 @@ export async function mount(ctx) {
   ctx.events.on("host:tasks", (detail) => {
     const running = Array.isArray(detail?.running) ? detail.running : [];
     const isBusy = running.length > 0;
-    companion.setBusy(isBusy);
     ambient.setBusy(isBusy);
   });
 
@@ -564,7 +540,6 @@ export async function mount(ctx) {
       ambient.dispose();
       homeWorkbench.dispose();
       telemetry.dispose();
-      companion.dispose();
       wallpaper.dispose();
       partitions.dispose();
       islandSlot?.dispose();

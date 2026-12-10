@@ -16,26 +16,35 @@ const LAYOUT_STYLE_ATTR = "data-plugin-layout";
 const LAYOUT_STYLE_VAL = "prism-web-home";
 
 const HOME_LAYOUT_CSS = `
-  /* 仅在新会话页生效：输入框固定到底部主内容区正中，与会话页完全一致 */
+  /* 解除可能困住 position: fixed 的祖先 transform/contain 限制（切离新会话自动还原） */
+  [data-pw-home-untrap="1"] {
+    transform: none !important;
+    contain: none !important;
+    filter: none !important;
+  }
+  /* 仅在新会话页生效：输入框平滑固定到底部主内容区正中，与会话页完全一致 */
   [data-pw-home-composer="1"] {
     position: fixed !important;
-    bottom: 24px !important;
-    left: var(--pw-home-left, 0px) !important;
-    right: 0 !important;
-    width: auto !important;
-    max-width: none !important;
-    display: flex !important;
-    flex-direction: column !important;
-    align-items: center !important;
-    z-index: 30 !important;
+    bottom: var(--pw-home-composer-bottom, 24px) !important;
+    top: auto !important;
+    left: calc(var(--pw-home-left, 0px) + (100vw - var(--pw-home-left, 0px)) / 2) !important;
+    right: auto !important;
+    transform: translateX(-50%) !important;
+    width: min(760px, calc(100vw - var(--pw-home-left, 0px) - 48px)) !important;
+    max-width: 760px !important;
     margin: 0 !important;
-    padding: 0 24px !important;
-    pointer-events: none !important;
+    z-index: 30 !important;
   }
-  [data-pw-home-composer="1"] > * {
-    pointer-events: auto !important;
-    width: min(740px, 100%) !important;
-    max-width: 740px !important;
+  /* 保留 Task 模式按钮，置于底部输入框正下方居中，避免悬空遮挡遥测面板 */
+  [data-pw-home-modes="1"] {
+    position: fixed !important;
+    bottom: 12px !important;
+    top: auto !important;
+    left: calc(var(--pw-home-left, 0px) + (100vw - var(--pw-home-left, 0px)) / 2) !important;
+    right: auto !important;
+    transform: translateX(-50%) !important;
+    margin: 0 !important;
+    z-index: 31 !important;
   }
   [data-pw-home-hide="1"] {
     display: none !important;
@@ -47,11 +56,11 @@ const WORKBENCH_CSS = `
   * { box-sizing: border-box; }
   .pw-home-stage {
     position: fixed;
-    top: 62px;
+    top: 64px;
     left: 0;
     right: 0;
-    bottom: 158px;
-    z-index: 12;
+    bottom: 172px;
+    z-index: 4;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -392,6 +401,7 @@ export function createHomeWorkbenchController({ ctx, getPreset, getMotion, getHo
   let pageLayoutStyleEl = null;
   let markedNodes = new Set();
   let domSyncTimer = null;
+  let domObserver = null;
 
   function ensurePageLayoutStyle() {
     if (typeof document === "undefined" || !document.head) return;
@@ -408,10 +418,39 @@ export function createHomeWorkbenchController({ ctx, getPreset, getMotion, getHo
     document.documentElement.style.setProperty("--pw-home-left", `${left}px`);
   }
 
+  function stopDomObserver() {
+    if (domObserver) {
+      try {
+        domObserver.disconnect();
+      } catch {}
+      domObserver = null;
+    }
+  }
+
+  function ensureDomObserver() {
+    if (domObserver || typeof MutationObserver === "undefined" || !document.body) return;
+    domObserver = new MutationObserver((mutations) => {
+      if (!enabled || !layout.isHomeMode) return;
+      for (const m of mutations) {
+        if (m.target && m.target.closest?.("[data-plugin]")) continue;
+        scheduleDomSync();
+        return;
+      }
+    });
+    try {
+      domObserver.observe(document.body, { childList: true, subtree: true });
+    } catch {
+      domObserver = null;
+    }
+  }
+
   function clearPageDomMarks() {
+    stopDomObserver();
     for (const el of markedNodes) {
       try {
         el.removeAttribute("data-pw-home-composer");
+        el.removeAttribute("data-pw-home-modes");
+        el.removeAttribute("data-pw-home-untrap");
         el.removeAttribute("data-pw-home-hide");
       } catch {}
     }
@@ -424,6 +463,7 @@ export function createHomeWorkbenchController({ ctx, getPreset, getMotion, getHo
     }
     try {
       document.documentElement?.style?.removeProperty("--pw-home-left");
+      document.documentElement?.style?.removeProperty("--pw-home-composer-bottom");
     } catch {}
   }
 
@@ -435,7 +475,61 @@ export function createHomeWorkbenchController({ ctx, getPreset, getMotion, getHo
     markedNodes.add(el);
   }
 
-  // 安全地对新会话页应用反重力布局：输入框贴底 + 隐藏推荐词/原欢迎大字 + 自动切 Task 隐藏 Chat
+  function isVisibleRect(r, minW = 8, minH = 8) {
+    return Boolean(r && r.width >= minW && r.height >= minH && r.bottom > 0 && r.right > 0);
+  }
+
+  function findVisibleComposerPill(sidebarRight) {
+    const candidates = document.querySelectorAll("input-area-v2, .text-input-field");
+    for (const el of candidates) {
+      if (el.closest?.("bard-sidenav, side-navigation-v2, [data-plugin]")) continue;
+      const r = el.getBoundingClientRect?.();
+      if (isVisibleRect(r, 200, 36) && r.left >= sidebarRight - 24) {
+        return el;
+      }
+    }
+    const editors = document.querySelectorAll('rich-textarea, [contenteditable="true"][role="textbox"], textarea');
+    for (const ed of editors) {
+      if (ed.closest?.("bard-sidenav, side-navigation-v2, [data-plugin]")) continue;
+      const er = ed.getBoundingClientRect?.();
+      if (!isVisibleRect(er, 80, 18) || er.left < sidebarRight - 24) continue;
+      let cur = ed.parentElement;
+      let best = ed;
+      let depth = 0;
+      while (cur && depth < 8) {
+        depth++;
+        const tag = (cur.tagName || "").toLowerCase();
+        if (tag === "input-container" || tag === "main" || tag === "chat-window" || cur.classList?.contains("input-area-container")) {
+          break;
+        }
+        const cr = cur.getBoundingClientRect?.();
+        if (cr && cr.width >= 240 && cr.width <= window.innerWidth * 0.85 && cr.height >= 44 && cr.height <= 260) {
+          best = cur;
+        }
+        cur = cur.parentElement;
+      }
+      return best;
+    }
+    return null;
+  }
+
+  function findCommonAncestor(a, b, maxDepth = 5) {
+    if (!a || !b) return null;
+    const set = new Set();
+    let cur = a;
+    for (let i = 0; cur && i <= maxDepth; i++) {
+      set.add(cur);
+      cur = cur.parentElement;
+    }
+    cur = b;
+    for (let i = 0; cur && i <= maxDepth; i++) {
+      if (set.has(cur)) return cur;
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+
+  // 安全地对新会话页应用反重力布局：输入框贴底 + 隐藏原欢迎大字与推荐词 + 自动切 Task 隐藏 Chat
   function syncHomePageDom() {
     if (typeof document === "undefined") return;
     if (!enabled || !layout.isHomeMode) {
@@ -444,56 +538,103 @@ export function createHomeWorkbenchController({ ctx, getPreset, getMotion, getHo
       return;
     }
     ensurePageLayoutStyle();
+    ensureDomObserver();
 
-    // 1. 找到输入框容器并贴底固定
-    const composerWrap =
-      document.querySelector("input-container") ||
-      document.querySelector(".input-area-container") ||
-      document.querySelector("rich-textarea")?.closest?.("form, [class*='input-area'], [class*='composer']");
-    if (composerWrap) {
-      markNode(composerWrap, "data-pw-home-composer");
+    const sidebarRight = Math.max(0, Math.round(layout.sidebarRight || 0));
+
+    // 1. 定位真实可见输入胶囊，并选取安全外层容器贴底固定
+    const pillEl = findVisibleComposerPill(sidebarRight);
+    let composerHost = null;
+    if (pillEl) {
+      const outer = pillEl.closest?.("input-container, .input-area-container");
+      const outerOk =
+        outer &&
+        !outer.querySelector?.('h1, [role="heading"]') &&
+        outer.tagName?.toLowerCase() !== "main" &&
+        outer.tagName?.toLowerCase() !== "chat-window";
+      composerHost = outerOk ? outer : pillEl;
+      markNode(composerHost, "data-pw-home-composer");
+
+      // 解除中间祖先可能存在的 transform/contain 限制，避免 position: fixed 被锁在居中容器内
+      let anc = composerHost.parentElement;
+      let steps = 0;
+      while (anc && anc !== document.body && anc !== document.documentElement && steps < 10) {
+        steps++;
+        const tag = (anc.tagName || "").toLowerCase();
+        if (tag === "bard-sidenav-container" || tag === "chat-app") break;
+        try {
+          const cs = getComputedStyle(anc);
+          if (
+            (cs.transform && cs.transform !== "none") ||
+            (cs.contain && (cs.contain.includes("layout") || cs.contain.includes("paint") || cs.contain.includes("strict"))) ||
+            (cs.filter && cs.filter !== "none")
+          ) {
+            markNode(anc, "data-pw-home-untrap");
+          }
+        } catch {}
+        anc = anc.parentElement;
+      }
     }
 
-    // 2. 隐藏原生新会话大标题（"Where should we start?" 等）
-    const headings = document.querySelectorAll("h1, [class*='greeting'], [class*='zero-state-title'], .hello-text");
+    // 2. 隐藏原生新会话大标题（"Where should we start?" / [role="heading"] 等）
+    const headings = document.querySelectorAll('h1, [role="heading"], [class*="greeting"], [class*="zero-state-title"], .hello-text');
     for (const h of headings) {
-      if (h.closest?.("bard-sidenav, side-navigation-v2, nav, [data-plugin]")) continue;
+      if (h.closest?.("bard-sidenav, side-navigation-v2, nav, header, [data-plugin]")) continue;
+      if (composerHost && composerHost.contains(h)) continue;
       const txt = (h.textContent || "").trim();
-      if (txt.length > 0 && txt.length < 80) {
+      if (txt.length > 0 && txt.length < 90) {
         const rect = h.getBoundingClientRect?.();
-        if (rect && rect.height >= 22 && rect.height <= 120 && rect.left >= (layout.sidebarRight || 0) - 10) {
+        if (isVisibleRect(rect, 40, 18) && rect.height <= 140 && rect.left >= sidebarRight - 20) {
           markNode(h, "data-pw-home-hide");
+          const p = h.parentElement;
+          if (
+            p &&
+            p !== document.body &&
+            (!composerHost || !p.contains(composerHost)) &&
+            (p.textContent || "").trim() === txt
+          ) {
+            markNode(p, "data-pw-home-hide");
+          }
         }
       }
     }
 
-    // 3. 隐藏原生推荐建议列表（Tell me my kryptonite / Unsubscribe me from junk 等）
-    const suggestionSelectors = [
-      "zero-state-suggestions",
-      "suggested-prompts",
-      "[class*='suggestion-chip']",
-      "[class*='zero-state'] ul",
-      "[data-test-id*='suggestion']",
-    ];
-    for (const sel of suggestionSelectors) {
-      for (const el of document.querySelectorAll(sel)) {
-        if (!el.closest?.("bard-sidenav, side-navigation-v2, nav, [data-plugin]")) {
-          markNode(el, "data-pw-home-hide");
-        }
-      }
-    }
-
-    // 4. 检测 Chat / Task 模式切换器：自动切到 Task 并隐藏 Chat 按钮，同时隐藏下方散落的推荐按钮列
+    // 3. 检测 Chat / Task 模式切换器（兼容 Angular 各自包一层 wrapper 的结构）
     const allBtns = document.querySelectorAll("button, [role='tab'], [role='button']");
+    const chatMatches = [];
+    const taskMatches = [];
+    for (const b of allBtns) {
+      if (b.closest?.("bard-sidenav, side-navigation-v2, nav, header, [data-plugin]")) continue;
+      if (pillEl && pillEl.contains(b)) continue;
+      const txt = (b.textContent || "").trim();
+      if (/^(chat|对话)$/i.test(txt)) {
+        const r = b.getBoundingClientRect?.();
+        if (isVisibleRect(r, 24, 18) && r.left >= sidebarRight - 20) chatMatches.push({ el: b, rect: r });
+      } else if (/^(task|任务)$/i.test(txt)) {
+        const r = b.getBoundingClientRect?.();
+        if (isVisibleRect(r, 24, 18) && r.left >= sidebarRight - 20) taskMatches.push({ el: b, rect: r });
+      }
+    }
+
     let chatBtn = null;
     let taskBtn = null;
-    for (const b of allBtns) {
-      if (b.closest?.("bard-sidenav, side-navigation-v2, nav, [data-plugin], input-container")) continue;
-      const txt = (b.textContent || "").trim();
-      if (txt === "Chat" || txt === "对话") chatBtn = b;
-      else if (txt === "Task" || txt === "任务") taskBtn = b;
+    let modeBar = null;
+    for (const c of chatMatches) {
+      for (const t of taskMatches) {
+        if (Math.abs(c.rect.top - t.rect.top) <= 36 && Math.abs(c.rect.left - t.rect.left) <= 280) {
+          const common = findCommonAncestor(c.el, t.el, 5);
+          if (common && (!composerHost || !common.contains(composerHost))) {
+            chatBtn = c.el;
+            taskBtn = t.el;
+            modeBar = common;
+            break;
+          }
+        }
+      }
+      if (modeBar) break;
     }
-    if (chatBtn && taskBtn && chatBtn.parentElement === taskBtn.parentElement) {
+
+    if (chatBtn && taskBtn) {
       const taskSelected =
         taskBtn.getAttribute("aria-selected") === "true" ||
         taskBtn.getAttribute("aria-pressed") === "true" ||
@@ -506,22 +647,58 @@ export function createHomeWorkbenchController({ ctx, getPreset, getMotion, getHo
         } catch {}
       }
       markNode(chatBtn, "data-pw-home-hide");
-
-      // 顺带定位紧跟在 Chat/Task 切换器之后的推荐 prompt 列表容器并隐藏
-      const modeBar = taskBtn.parentElement?.parentElement || taskBtn.parentElement;
-      let sib = modeBar?.nextElementSibling;
-      let steps = 0;
-      while (sib && steps < 3) {
-        steps++;
-        if (
-          !sib.contains(composerWrap) &&
-          !sib.closest?.("[data-plugin]") &&
-          sib.querySelectorAll?.("button, a, [role='button']").length >= 2
-        ) {
-          markNode(sib, "data-pw-home-hide");
-        }
-        sib = sib.nextElementSibling;
+      if (chatBtn.parentElement && chatBtn.parentElement !== modeBar && chatBtn.parentElement.children.length === 1) {
+        markNode(chatBtn.parentElement, "data-pw-home-hide");
       }
+      if (modeBar && (!composerHost || !composerHost.contains(modeBar))) {
+        markNode(modeBar, "data-pw-home-modes");
+        document.documentElement.style.setProperty("--pw-home-composer-bottom", "56px");
+      } else {
+        document.documentElement.style.setProperty("--pw-home-composer-bottom", "24px");
+      }
+    } else {
+      document.documentElement.style.setProperty("--pw-home-composer-bottom", "24px");
+    }
+
+    // 4. 隐藏原生推荐建议列表（已知选择器 + 主区中下部推荐行几何兜底）
+    const suggestionSelectors = [
+      "zero-state-suggestions",
+      "suggested-prompts",
+      "prompt-suggestions",
+      "[class*='suggestion-chip']",
+      "[class*='suggestion-list']",
+      "[class*='zero-state'] ul",
+      "[data-test-id*='suggestion']",
+    ];
+    for (const sel of suggestionSelectors) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (el.closest?.("bard-sidenav, side-navigation-v2, nav, header, [data-plugin]")) continue;
+        if (composerHost && (el.contains(composerHost) || composerHost.contains(el))) continue;
+        if (modeBar && (el.contains(modeBar) || modeBar.contains(el))) continue;
+        markNode(el, "data-pw-home-hide");
+      }
+    }
+
+    // 几何兜底：捕获 Angular 混淆类名下的推荐词按钮（如 "Predict my next 5 searches" 等）
+    const mainW = Math.max(320, window.innerWidth - sidebarRight);
+    const mainCenter = sidebarRight + mainW / 2;
+    for (const b of allBtns) {
+      if (b.getAttribute("data-pw-home-hide") === "1") continue;
+      if (b.closest?.("bard-sidenav, side-navigation-v2, nav, header, top-bar-actions, [data-plugin], [data-pw-home-composer], [data-pw-home-modes]")) {
+        continue;
+      }
+      if (composerHost && (composerHost.contains(b) || b.contains(composerHost))) continue;
+      if (modeBar && (modeBar.contains(b) || b.contains(modeBar))) continue;
+      const txt = (b.textContent || "").trim();
+      if (txt.length < 6 || txt.length > 110 || /^(chat|task|对话|任务|get app)$/i.test(txt)) continue;
+      const r = b.getBoundingClientRect?.();
+      if (!isVisibleRect(r, 110, 24)) continue;
+      // 位于主区中下部且大致居中（避开顶部栏与底部输入区）
+      if (r.top < 150 || r.bottom > window.innerHeight - 10) continue;
+      if (r.height > 76 || r.width > 680) continue;
+      const btnCenter = r.left + r.width / 2;
+      if (Math.abs(btnCenter - mainCenter) > Math.min(340, mainW * 0.42)) continue;
+      markNode(b, "data-pw-home-hide");
     }
   }
 

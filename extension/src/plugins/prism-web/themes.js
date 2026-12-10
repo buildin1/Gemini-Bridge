@@ -16,8 +16,8 @@ export const PRISM_THEMES = Object.freeze({
     vars: {
       "--pw-sidebar": "#09090B",
       "--pw-canvas": "#0E0E11",
-      "--pw-surface": "rgba(18, 18, 24, 0.86)",
-      "--pw-surface-elev": "rgba(26, 26, 36, 0.92)",
+      "--pw-surface": "rgba(15, 15, 20, 0.94)",
+      "--pw-surface-elev": "rgba(23, 23, 31, 0.96)",
       "--pw-surface-hover": "rgba(139, 124, 246, 0.11)",
       "--pw-border": "rgba(255, 255, 255, 0.085)",
       "--pw-border-strong": "rgba(167, 154, 255, 0.24)",
@@ -64,8 +64,8 @@ export const PRISM_THEMES = Object.freeze({
     vars: {
       "--pw-sidebar": "#10100F",
       "--pw-canvas": "#141413",
-      "--pw-surface": "rgba(24, 23, 21, 0.88)",
-      "--pw-surface-elev": "rgba(33, 31, 28, 0.94)",
+      "--pw-surface": "rgba(21, 20, 18, 0.94)",
+      "--pw-surface-elev": "rgba(31, 29, 26, 0.96)",
       "--pw-surface-hover": "rgba(201, 162, 122, 0.12)",
       "--pw-border": "rgba(255, 248, 236, 0.085)",
       "--pw-border-strong": "rgba(212, 173, 132, 0.25)",
@@ -112,8 +112,8 @@ export const PRISM_THEMES = Object.freeze({
     vars: {
       "--pw-sidebar": "#E8EEF6",
       "--pw-canvas": "#F4F7FB",
-      "--pw-surface": "rgba(244, 247, 251, 0.86)",
-      "--pw-surface-elev": "rgba(255, 255, 255, 0.92)",
+      "--pw-surface": "rgba(248, 250, 253, 0.94)",
+      "--pw-surface-elev": "rgba(255, 255, 255, 0.96)",
       "--pw-surface-hover": "rgba(91, 107, 230, 0.09)",
       "--pw-border": "rgba(26, 42, 74, 0.10)",
       "--pw-border-strong": "rgba(91, 107, 230, 0.28)",
@@ -160,8 +160,8 @@ export const PRISM_THEMES = Object.freeze({
     vars: {
       "--pw-sidebar": "#EBE6DC",
       "--pw-canvas": "#F6F4EE",
-      "--pw-surface": "rgba(246, 244, 238, 0.88)",
-      "--pw-surface-elev": "rgba(255, 254, 250, 0.94)",
+      "--pw-surface": "rgba(250, 248, 243, 0.94)",
+      "--pw-surface-elev": "rgba(255, 254, 250, 0.96)",
       "--pw-surface-hover": "rgba(124, 100, 184, 0.09)",
       "--pw-border": "rgba(56, 46, 34, 0.10)",
       "--pw-border-strong": "rgba(124, 100, 184, 0.26)",
