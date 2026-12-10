@@ -2,6 +2,7 @@
 //
 // 视觉结构：顶部光学标题栏 + 两列/三列 KPI 卡片网格（10 项真实字段）+ 近 6 个月活动热力图
 // 严格遵守：无真实数据的字段（如缓存命中率、最近模型）一律显示 "—"，禁止编造；关闭后不留 DOM 与监听器。
+// 性能与体验：外层 backdrop 与 modal 仅在打开时创建一次（入场动画只播一次），数据加载与主题/用量更新全部原地刷新，零闪烁。
 
 import { buildThemeVarsCss } from "./themes.js";
 
@@ -55,8 +56,7 @@ function buildHeatmapDays(dailyList = [], weeks = 26) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const totalDays = weeks * 7;
-  // 对齐到周日/周一网格终点，保持最近 26 周（约 6 个月）完整列
-  const endDow = today.getDay(); // 0=Sun..6=Sat
+  const endDow = today.getDay();
   const start = new Date(today);
   start.setDate(today.getDate() - (totalDays - 1) - endDow);
 
@@ -389,30 +389,27 @@ export function createTelemetryPanelController({ ctx, getPreset, getMotion, getH
   let loading = false;
   let errorMsg = "";
 
-  async function fetchTelemetry() {
-    loading = true;
-    errorMsg = "";
-    render();
-    try {
-      const data = await ctx.transport.call("usage.telemetry", { days: 182 });
-      lastData = data && typeof data === "object" ? data : null;
-    } catch (err) {
-      errorMsg = err?.message || "无法读取本机遥测数据";
-    } finally {
-      loading = false;
-      render();
-    }
-  }
+  // 外壳节点引用（打开后持久化，绝不重复销毁重建，杜绝闪烁）
+  let styleEl = null;
+  let titleEl = null;
+  let subEl = null;
+  let refreshBtnEl = null;
+  let gridEl = null;
+  let heatBoxEl = null;
+  let heatTitleEl = null;
+  let legendEl = null;
+  let monthsRowEl = null;
+  let colsWrapEl = null;
+  let tipEl = null;
+  let noteLeftEl = null;
+  let noteRightEl = null;
 
-  function close() {
-    if (keydownHandler) {
-      document.removeEventListener("keydown", keydownHandler, true);
-      keydownHandler = null;
-    }
-    if (slotHandle) {
-      slotHandle.dispose();
-      slotHandle = null;
-    }
+  function syncStyle() {
+    if (!styleEl) return;
+    const preset = getPreset();
+    const springMotion = getMotion();
+    styleEl.textContent = `${buildThemeVarsCss(preset, { springMotion })}\n${PANEL_CSS}`;
+    if (noteRightEl) noteRightEl.textContent = preset.fallbackLabel;
   }
 
   function buildCards(data, hostUsage) {
@@ -482,64 +479,34 @@ export function createTelemetryPanelController({ ctx, getPreset, getMotion, getH
     ];
   }
 
-  function render() {
-    if (!slotHandle) return;
-    const { shadow, container } = slotHandle;
+  // 原地刷新内容（不触碰 backdrop/modal 外壳，不重播入场动画）
+  function updateContent() {
+    if (!slotHandle || !gridEl) return;
     const preset = getPreset();
-    const springMotion = getMotion();
     const hostUsage = getHostUsage?.() || null;
     const t = ctx.i18n.t;
 
-    let styleEl = shadow.querySelector("style[data-pw-telemetry]");
-    if (!styleEl) {
-      styleEl = document.createElement("style");
-      styleEl.setAttribute("data-pw-telemetry", "1");
-      shadow.prepend(styleEl);
+    if (titleEl) titleEl.textContent = t("prism.telemetry.title");
+    if (subEl) {
+      subEl.textContent = loading
+        ? t("prism.telemetry.loading")
+        : errorMsg
+          ? errorMsg
+          : t("prism.telemetry.subtitle");
     }
-    styleEl.textContent = `${buildThemeVarsCss(preset, { springMotion })}\n${PANEL_CSS}`;
+    if (refreshBtnEl) refreshBtnEl.textContent = t("prism.telemetry.refresh");
+    if (heatTitleEl) heatTitleEl.textContent = t("prism.telemetry.heatmapTitle");
+    if (legendEl) {
+      legendEl.innerHTML = `<span>${t("prism.telemetry.less")}</span>${[0, 1, 2, 3, 4]
+        .map((lv) => `<span class="pw-legend-dot" style="background:var(--pw-heat-${lv})"></span>`)
+        .join("")}<span>${t("prism.telemetry.more")}</span>`;
+    }
+    if (noteLeftEl) noteLeftEl.textContent = t("prism.telemetry.footnote");
+    if (noteRightEl) noteRightEl.textContent = preset.fallbackLabel;
 
+    // 原地更新 KPI 卡片
     const cards = buildCards(lastData, hostUsage);
-    const { columns, monthLabels } = buildHeatmapDays(lastData?.daily || [], 26);
-
-    const backdrop = document.createElement("div");
-    backdrop.className = "pw-backdrop pw-scope";
-    backdrop.addEventListener("click", (ev) => {
-      if (ev.target === backdrop) close();
-    });
-
-    const modal = document.createElement("section");
-    modal.className = "pw-modal";
-    modal.setAttribute("role", "dialog");
-    modal.setAttribute("aria-modal", "true");
-    modal.setAttribute("aria-label", t("prism.telemetry.title"));
-
-    // 顶部标题栏
-    const head = document.createElement("header");
-    head.className = "pw-head";
-    head.innerHTML = `
-      <div class="pw-title-wrap">
-        <span class="pw-badge" aria-hidden="true">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="12 2 22 19 2 19"></polygon>
-            <line x1="12" y1="2" x2="12" y2="19"></line>
-          </svg>
-        </span>
-        <div>
-          <div class="pw-title">${t("prism.telemetry.title")}</div>
-          <div class="pw-sub">${loading ? t("prism.telemetry.loading") : errorMsg ? errorMsg : t("prism.telemetry.subtitle")}</div>
-        </div>
-      </div>
-      <div class="pw-head-acts">
-        <button type="button" class="pw-btn" data-act="refresh">${t("prism.telemetry.refresh")}</button>
-        <button type="button" class="pw-btn pw-btn-icon" data-act="close" aria-label="${t("prism.common.close")}">✕</button>
-      </div>
-    `;
-    head.querySelector('[data-act="refresh"]')?.addEventListener("click", () => fetchTelemetry());
-    head.querySelector('[data-act="close"]')?.addEventListener("click", () => close());
-
-    // 卡片网格
-    const grid = document.createElement("div");
-    grid.className = "pw-grid";
+    const cardNodes = [];
     for (const c of cards) {
       const card = document.createElement("div");
       card.className = "pw-card";
@@ -554,92 +521,95 @@ export function createTelemetryPanelController({ ctx, getPreset, getMotion, getH
       meta.className = "pw-card-meta";
       meta.textContent = c.meta;
       card.append(lbl, val, meta);
-      grid.append(card);
+      cardNodes.push(card);
     }
+    gridEl.replaceChildren(...cardNodes);
 
-    // 近 6 个月活动热力图
-    const heatBox = document.createElement("div");
-    heatBox.className = "pw-heat-box";
-
-    const heatHead = document.createElement("div");
-    heatHead.className = "pw-heat-head";
-    const heatTitle = document.createElement("div");
-    heatTitle.className = "pw-heat-title";
-    heatTitle.textContent = t("prism.telemetry.heatmapTitle");
-    const legend = document.createElement("div");
-    legend.className = "pw-heat-legend";
-    legend.innerHTML = `<span>${t("prism.telemetry.less")}</span>${[0, 1, 2, 3, 4]
-      .map((lv) => `<span class="pw-legend-dot" style="background:var(--pw-heat-${lv})"></span>`)
-      .join("")}<span>${t("prism.telemetry.more")}</span>`;
-    heatHead.append(heatTitle, legend);
-
-    const scroll = document.createElement("div");
-    scroll.className = "pw-heat-scroll";
-
-    const monthsRow = document.createElement("div");
-    monthsRow.className = "pw-months";
-    const monthByWeek = new Map(monthLabels.map((m) => [m.week, m.label]));
-    for (let w = 0; w < columns.length; w++) {
-      const mSpan = document.createElement("span");
-      mSpan.className = "pw-month-lbl";
-      mSpan.textContent = monthByWeek.get(w) || "";
-      monthsRow.append(mSpan);
-    }
-
-    const heatBody = document.createElement("div");
-    heatBody.className = "pw-heat-body";
-    const wdCol = document.createElement("div");
-    wdCol.className = "pw-weekdays";
-    ["", "一", "", "三", "", "五", ""].forEach((txt) => {
-      const s = document.createElement("span");
-      s.textContent = txt;
-      wdCol.append(s);
-    });
-
-    const colsWrap = document.createElement("div");
-    colsWrap.className = "pw-cols";
-
-    const tip = document.createElement("div");
-    tip.className = "pw-tip";
-    tip.setAttribute("role", "tooltip");
-
-    for (const col of columns) {
-      const colEl = document.createElement("div");
-      colEl.className = "pw-col";
-      for (const cell of col) {
-        const cEl = document.createElement("div");
-        cEl.className = "pw-cell";
-        cEl.setAttribute("data-level", String(cell.level));
-        if (cell.isFuture) cEl.setAttribute("data-future", "true");
-        cEl.addEventListener("pointerenter", () => {
-          tip.textContent = `${cell.date} · ${cell.calls} calls · ${fmtCompact(cell.tokens)} tok · ${fmtUsd(cell.usd)}`;
-          const boxRect = heatBox.getBoundingClientRect();
-          const cellRect = cEl.getBoundingClientRect();
-          const left = Math.max(8, Math.min(boxRect.width - 220, cellRect.left - boxRect.left - 30));
-          const top = Math.max(6, cellRect.top - boxRect.top - 32);
-          tip.style.left = `${left}px`;
-          tip.style.top = `${top}px`;
-          tip.setAttribute("data-show", "true");
-        });
-        cEl.addEventListener("pointerleave", () => {
-          tip.removeAttribute("data-show");
-        });
-        colEl.append(cEl);
+    // 原地更新近 6 个月活动热力图
+    if (monthsRowEl && colsWrapEl && heatBoxEl && tipEl) {
+      const { columns, monthLabels } = buildHeatmapDays(lastData?.daily || [], 26);
+      const monthByWeek = new Map(monthLabels.map((m) => [m.week, m.label]));
+      const monthNodes = [];
+      for (let w = 0; w < columns.length; w++) {
+        const mSpan = document.createElement("span");
+        mSpan.className = "pw-month-lbl";
+        mSpan.textContent = monthByWeek.get(w) || "";
+        monthNodes.push(mSpan);
       }
-      colsWrap.append(colEl);
+      monthsRowEl.replaceChildren(...monthNodes);
+
+      const colNodes = [];
+      for (const col of columns) {
+        const colEl = document.createElement("div");
+        colEl.className = "pw-col";
+        for (const cell of col) {
+          const cEl = document.createElement("div");
+          cEl.className = "pw-cell";
+          cEl.setAttribute("data-level", String(cell.level));
+          if (cell.isFuture) cEl.setAttribute("data-future", "true");
+          cEl.addEventListener("pointerenter", () => {
+            tipEl.textContent = `${cell.date} · ${cell.calls} calls · ${fmtCompact(cell.tokens)} tok · ${fmtUsd(cell.usd)}`;
+            const boxRect = heatBoxEl.getBoundingClientRect();
+            const cellRect = cEl.getBoundingClientRect();
+            const left = Math.max(8, Math.min(boxRect.width - 220, cellRect.left - boxRect.left - 30));
+            const top = Math.max(6, cellRect.top - boxRect.top - 32);
+            tipEl.style.left = `${left}px`;
+            tipEl.style.top = `${top}px`;
+            tipEl.setAttribute("data-show", "true");
+          });
+          cEl.addEventListener("pointerleave", () => {
+            tipEl.removeAttribute("data-show");
+          });
+          colEl.append(cEl);
+        }
+        colNodes.push(colEl);
+      }
+      colsWrapEl.replaceChildren(...colNodes);
     }
+  }
 
-    heatBody.append(wdCol, colsWrap);
-    scroll.append(monthsRow, heatBody);
-    heatBox.append(heatHead, scroll, tip);
+  async function fetchTelemetry() {
+    if (!slotHandle) return;
+    loading = true;
+    errorMsg = "";
+    if (subEl) subEl.textContent = ctx.i18n.t("prism.telemetry.loading");
+    try {
+      const data = await ctx.transport.call("usage.telemetry", { days: 182 });
+      lastData = data && typeof data === "object" ? data : null;
+    } catch (err) {
+      errorMsg = err?.message || "无法读取本机遥测数据";
+    } finally {
+      loading = false;
+      updateContent();
+    }
+  }
 
-    const note = document.createElement("div");
-    note.className = "pw-note";
-    note.innerHTML = `<span>${t("prism.telemetry.footnote")}</span><span>${preset.fallbackLabel}</span>`;
+  function clearRefs() {
+    styleEl = null;
+    titleEl = null;
+    subEl = null;
+    refreshBtnEl = null;
+    gridEl = null;
+    heatBoxEl = null;
+    heatTitleEl = null;
+    legendEl = null;
+    monthsRowEl = null;
+    colsWrapEl = null;
+    tipEl = null;
+    noteLeftEl = null;
+    noteRightEl = null;
+  }
 
-    modal.append(head, grid, heatBox, note);
-    backdrop.append(modal);
-    container.replaceChildren(backdrop);
+  function close() {
+    if (keydownHandler) {
+      document.removeEventListener("keydown", keydownHandler, true);
+      keydownHandler = null;
+    }
+    if (slotHandle) {
+      slotHandle.dispose();
+      slotHandle = null;
+    }
+    clearRefs();
   }
 
   function open() {
@@ -647,14 +617,109 @@ export function createTelemetryPanelController({ ctx, getPreset, getMotion, getH
       close();
       return;
     }
-    slotHandle = ctx.ui.registerSlot("overlay", () => {
+    const t = ctx.i18n.t;
+    slotHandle = ctx.ui.registerSlot("overlay", ({ shadow, container }) => {
+      styleEl = document.createElement("style");
+      styleEl.setAttribute("data-pw-telemetry", "1");
+      shadow.prepend(styleEl);
+
+      const backdrop = document.createElement("div");
+      backdrop.className = "pw-backdrop pw-scope";
+      backdrop.addEventListener("click", (ev) => {
+        if (ev.target === backdrop) close();
+      });
+
+      const modal = document.createElement("section");
+      modal.className = "pw-modal";
+      modal.setAttribute("role", "dialog");
+      modal.setAttribute("aria-modal", "true");
+      modal.setAttribute("aria-label", t("prism.telemetry.title"));
+
+      const head = document.createElement("header");
+      head.className = "pw-head";
+      head.innerHTML = `
+        <div class="pw-title-wrap">
+          <span class="pw-badge" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="12 2 22 19 2 19"></polygon>
+              <line x1="12" y1="2" x2="12" y2="19"></line>
+            </svg>
+          </span>
+          <div>
+            <div class="pw-title"></div>
+            <div class="pw-sub"></div>
+          </div>
+        </div>
+        <div class="pw-head-acts">
+          <button type="button" class="pw-btn" data-act="refresh"></button>
+          <button type="button" class="pw-btn pw-btn-icon" data-act="close" aria-label="${t("prism.common.close")}">✕</button>
+        </div>
+      `;
+      titleEl = head.querySelector(".pw-title");
+      subEl = head.querySelector(".pw-sub");
+      refreshBtnEl = head.querySelector('[data-act="refresh"]');
+      refreshBtnEl?.addEventListener("click", () => fetchTelemetry());
+      head.querySelector('[data-act="close"]')?.addEventListener("click", () => close());
+
+      gridEl = document.createElement("div");
+      gridEl.className = "pw-grid";
+
+      heatBoxEl = document.createElement("div");
+      heatBoxEl.className = "pw-heat-box";
+
+      const heatHead = document.createElement("div");
+      heatHead.className = "pw-heat-head";
+      heatTitleEl = document.createElement("div");
+      heatTitleEl.className = "pw-heat-title";
+      legendEl = document.createElement("div");
+      legendEl.className = "pw-heat-legend";
+      heatHead.append(heatTitleEl, legendEl);
+
+      const scroll = document.createElement("div");
+      scroll.className = "pw-heat-scroll";
+      monthsRowEl = document.createElement("div");
+      monthsRowEl.className = "pw-months";
+
+      const heatBody = document.createElement("div");
+      heatBody.className = "pw-heat-body";
+      const wdCol = document.createElement("div");
+      wdCol.className = "pw-weekdays";
+      ["", "一", "", "三", "", "五", ""].forEach((txt) => {
+        const s = document.createElement("span");
+        s.textContent = txt;
+        wdCol.append(s);
+      });
+      colsWrapEl = document.createElement("div");
+      colsWrapEl.className = "pw-cols";
+      heatBody.append(wdCol, colsWrapEl);
+      scroll.append(monthsRowEl, heatBody);
+
+      tipEl = document.createElement("div");
+      tipEl.className = "pw-tip";
+      tipEl.setAttribute("role", "tooltip");
+      heatBoxEl.append(heatHead, scroll, tipEl);
+
+      const note = document.createElement("div");
+      note.className = "pw-note";
+      noteLeftEl = document.createElement("span");
+      noteRightEl = document.createElement("span");
+      note.append(noteLeftEl, noteRightEl);
+
+      modal.append(head, gridEl, heatBoxEl, note);
+      backdrop.append(modal);
+      container.replaceChildren(backdrop);
+
+      syncStyle();
+
       return () => {
         if (keydownHandler) {
           document.removeEventListener("keydown", keydownHandler, true);
           keydownHandler = null;
         }
+        clearRefs();
       };
     });
+
     keydownHandler = (ev) => {
       if (ev.key === "Escape") {
         ev.stopPropagation();
@@ -662,7 +727,7 @@ export function createTelemetryPanelController({ ctx, getPreset, getMotion, getH
       }
     };
     document.addEventListener("keydown", keydownHandler, true);
-    render();
+    updateContent();
     fetchTelemetry();
   }
 
@@ -671,7 +736,9 @@ export function createTelemetryPanelController({ ctx, getPreset, getMotion, getH
     close,
     isOpen: () => Boolean(slotHandle),
     refreshTheme: () => {
-      if (slotHandle) render();
+      if (!slotHandle) return;
+      syncStyle();
+      updateContent();
     },
     dispose: close,
   };

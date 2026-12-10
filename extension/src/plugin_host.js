@@ -328,6 +328,18 @@ export function createPluginHost(options = {}) {
   function attachSlotHostToAnchor(slotRec, anchor) {
     if (!slotRec?.hostEl || !anchor) return;
     try {
+      // 非 overlay 单例插槽在挂载前清理残留的同 plugin + slot 孤儿节点，避免扩展重载后视觉叠加
+      if (slotRec.slotName !== "overlay" && doc?.querySelectorAll) {
+        for (const stale of doc.querySelectorAll(
+          `[data-plugin="${slotRec.pluginId}"][data-plugin-slot="${slotRec.slotName}"]`
+        )) {
+          if (stale !== slotRec.hostEl) {
+            try {
+              stale.remove();
+            } catch {}
+          }
+        }
+      }
       if (typeof anchor.mount === "function") {
         anchor.mount(slotRec.hostEl, slotRec.pluginId);
       } else if (anchor && typeof anchor.appendChild === "function") {

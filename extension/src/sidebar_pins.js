@@ -384,6 +384,23 @@ export function mountSidebarPins(options = {}) {
     return host;
   }
 
+  // 清理同父容器下残留的旧插件侧栏节点（防止扩展热重载或 DOM 重建时出现多个重复的“项目分区”）
+  function dedupeSidebarPluginHost(parent, hostEl) {
+    if (!parent?.querySelectorAll || !hostEl) return;
+    const pid = hostEl.getAttribute?.("data-plugin");
+    const slot = hostEl.getAttribute?.("data-plugin-slot");
+    if (!pid || !slot) return;
+    for (const stale of parent.querySelectorAll(`[data-plugin="${pid}"][data-plugin-slot="${slot}"]`)) {
+      if (stale !== hostEl) {
+        try {
+          stale.remove();
+        } catch {}
+      }
+    }
+  }
+
+  let sidebarAnchorProvidedForParent = null;
+
   // 三个块都贴在同一处（列表上沿之上），顺序固定为 [置顶][已归档][收起开关]。
   // 收起开关不再注入 Gemini 原生的 All/最近 标题，避免挤占原生布局。
   function ensureTopHosts(parent, before) {
@@ -404,6 +421,7 @@ export function mountSidebarPins(options = {}) {
     if (archive.isConnected && pluginSidebarNodes.size > 0) {
       let refNode = archive.nextSibling;
       for (const pNode of pluginSidebarNodes) {
+        dedupeSidebarPluginHost(parent, pNode);
         if (pNode.parentElement !== parent) {
           try {
             parent.insertBefore(pNode, refNode);
@@ -412,14 +430,18 @@ export function mountSidebarPins(options = {}) {
         refNode = pNode.nextSibling;
       }
     }
-    if (onSidebarAnchor && archive.isConnected) {
+    if (onSidebarAnchor && archive.isConnected && sidebarAnchorProvidedForParent !== archive.parentElement) {
+      sidebarAnchorProvidedForParent = archive.parentElement;
       onSidebarAnchor({
         mount(hostEl) {
           pluginSidebarNodes.add(hostEl);
           if (archive.parentElement) {
-            try {
-              archive.parentElement.insertBefore(hostEl, archive.nextSibling);
-            } catch {}
+            dedupeSidebarPluginHost(archive.parentElement, hostEl);
+            if (hostEl.parentElement !== archive.parentElement) {
+              try {
+                archive.parentElement.insertBefore(hostEl, archive.nextSibling);
+              } catch {}
+            }
           }
         },
         unmount(hostEl) {
@@ -606,7 +628,7 @@ export function mountSidebarPins(options = {}) {
       delete state.slice.pins[path];
       const cached = state.rowCache.get(path);
       if (cached?.title) state.slice.titles[path] = cached.title;
-      state.archOpen = true;
+      // 归档会话时保持当前折叠态（默认收起），不再强行展开“已归档”列表
     }
     persist().then(() => apply());
   }
