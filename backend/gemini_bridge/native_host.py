@@ -13,6 +13,7 @@ from .settings import read_json, state_dir
 
 from .workspace_admin import WorkspaceError, native_add, native_remove, native_workspace_request
 from .path_reveal import RevealError, desktop_available, show_target
+from .wallpaper_store import WallpaperError, clear_wallpaper, pick_wallpaper
 
 MAX_REQUEST = 8192
 MAX_REPLY = 1024 * 1024 - 1
@@ -107,6 +108,9 @@ def dispatch(request, directory=None):
             "prefs.setLanguage": {"lang"},
             "usage.snapshot": {"cid"},
             "usage.query": {"cid"},
+            "usage.telemetry": set(),
+            "wallpaper.pick": set(),
+            "wallpaper.clear": set(),
         }
         op = request.get("op")
         if not isinstance(op, str) or op not in fields:
@@ -123,6 +127,8 @@ def dispatch(request, directory=None):
             fields[op] |= set(request) & {"fiveH", "weekly", "resetsFive", "resetsWeekly"}
         if op == "usage.query":
             fields[op] |= set(request) & {"path", "weekReset"}
+        if op == "usage.telemetry":
+            fields[op] |= set(request) & {"cid", "path", "days", "weekReset"}
         if op == "approvals.list" and "cursor" in request:
             fields[op] = {"cursor"}
         if request.keys() != fields[op] | {"v", "op"}:
@@ -138,6 +144,11 @@ def dispatch(request, directory=None):
             except ValueError as exc:
                 return error("invalid_request", str(exc))
             data = {"uiLanguage": ui_language_payload(directory)}
+        elif op == "wallpaper.pick":
+            port = service.get("port") if isinstance(service, dict) else None
+            data = pick_wallpaper(directory, port=port)
+        elif op == "wallpaper.clear":
+            data = clear_wallpaper(directory)
         elif not store:
             return error("unavailable", t("native.service_unavailable", directory=directory))
         elif op == "session.ticket":
@@ -161,6 +172,13 @@ def dispatch(request, directory=None):
         elif op == "usage.query":
             data = store.usage_summary(
                 request["cid"], request.get("path"), request.get("weekReset")
+            )
+        elif op == "usage.telemetry":
+            data = store.usage_telemetry(
+                request.get("cid", ""),
+                request.get("path"),
+                request.get("days", 182),
+                request.get("weekReset"),
             )
         elif op == "notes.enqueue":
             data = {"note": store.enqueue_note(request["text"], cid=request.get("cid", "*"),
@@ -197,7 +215,7 @@ def dispatch(request, directory=None):
         else:
             data = store.activity(request["cursor"])
         return {"v": 1, "ok": True, "data": data}
-    except (Problem, WorkspaceError, RevealError) as exc:
+    except (Problem, WorkspaceError, RevealError, WallpaperError) as exc:
         return error(exc.code, str(exc))
     except (TypeError, ValueError, KeyError, RecursionError):
         return error("invalid_request", t("native.invalid_data", directory=directory))

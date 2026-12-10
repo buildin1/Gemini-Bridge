@@ -18,6 +18,9 @@ import {
   stopCall,
   reportUsage,
   queryUsage,
+  queryUsageTelemetry,
+  pickWallpaper,
+  clearWallpaper,
 } from "./api.js";
 
 const ext = globalThis.browser ?? globalThis.chrome;
@@ -241,6 +244,12 @@ async function handleOperation(message, sender) {
       return reportUsage(message.cid, message.fiveH, message.weekly, message.resetsFive, message.resetsWeekly);
     case "usage.query":
       return queryUsage(message.cid, message.path, message.weekReset);
+    case "usage.telemetry":
+      return queryUsageTelemetry(message.cid ?? "", message.path ?? null, message.days ?? 182, message.weekReset ?? null);
+    case "wallpaper.pick":
+      return pickWallpaper();
+    case "wallpaper.clear":
+      return clearWallpaper();
     case "prefs.setLanguage":
       return setLanguage(message.lang);
     case "update.check":

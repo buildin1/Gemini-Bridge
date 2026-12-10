@@ -63,23 +63,23 @@ const CSS = `
   :host([data-gbpin="archive"][data-theme="dark"]) { border-top-color: rgba(255,255,255,.14); }
   * { box-sizing: border-box; }
   .wrap {
-    --fg: #1f1f1f;
-    --fg-dim: #5f6368;
-    --bg: rgba(255, 255, 255, .72);
-    --bg-hover: rgba(0, 0, 0, .06);
-    --line: rgba(0, 0, 0, .10);
-    --accent: #1a73e8;
+    --fg: var(--gb-opt-ink, #1f1f1f);
+    --fg-dim: var(--gb-opt-ink-dim, #5f6368);
+    --bg: var(--gb-opt-bg, rgba(255, 255, 255, .72));
+    --bg-hover: var(--gb-opt-bg-hover, rgba(0, 0, 0, .06));
+    --line: var(--gb-opt-border, rgba(0, 0, 0, .10));
+    --accent: var(--gb-opt-accent, #1a73e8);
     font: 13px/1.35 "Google Sans", "Helvetica Neue", Roboto, system-ui, -apple-system, "Segoe UI", sans-serif;
     color: var(--fg);
     padding: 0 4px;
   }
   .wrap[data-theme="dark"] {
-    --fg: #e8eaed;
-    --fg-dim: #9aa0a6;
-    --bg: rgba(32, 33, 36, .78);
-    --bg-hover: rgba(255, 255, 255, .10);
-    --line: rgba(255, 255, 255, .14);
-    --accent: #8ab4f8;
+    --fg: var(--gb-opt-ink, #e8eaed);
+    --fg-dim: var(--gb-opt-ink-dim, #9aa0a6);
+    --bg: var(--gb-opt-bg, rgba(32, 33, 36, .78));
+    --bg-hover: var(--gb-opt-bg-hover, rgba(255, 255, 255, .10));
+    --line: var(--gb-opt-border, rgba(255, 255, 255, .14));
+    --accent: var(--gb-opt-accent, #8ab4f8);
   }
   .sec { padding: 4px 0 2px; }
   .sec + .sec { border-top: 1px solid var(--line); margin-top: 2px; padding-top: 6px; }
@@ -104,8 +104,13 @@ const CSS = `
     display: flex; align-items: center; gap: 6px;
     padding: 6px 8px; border-radius: 999px; cursor: pointer;
     color: var(--fg); min-height: 30px;
+    transition: transform var(--gb-opt-dur, 0ms) var(--gb-opt-spring, ease), opacity var(--gb-opt-dur, 0ms) ease;
   }
   .item:hover, .item:focus-visible { background: var(--bg-hover); outline: none; }
+  @media (prefers-reduced-motion: reduce) {
+    .task-spin { animation: none !important; }
+    .head .caret, .item { transition: none !important; }
+  }
   .item .title {
     flex: 1 1 auto; min-width: 0;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -170,9 +175,15 @@ function isVisibleEl(el) {
   return cs.visibility !== "hidden" && cs.display !== "none" && Number(cs.opacity) > 0.05;
 }
 
-export function mountSidebarPins() {
+export function mountSidebarPins(options = {}) {
   if (globalThis.__GEMINI_BRIDGE_PINS__) return;
   globalThis.__GEMINI_BRIDGE_PINS__ = true;
+
+  const onSidebarAnchor = typeof options?.onSidebarAnchor === "function" ? options.onSidebarAnchor : null;
+  const onChatsChange = typeof options?.onChatsChange === "function" ? options.onChatsChange : null;
+  const pluginSidebarNodes = new Set();
+  let lastOptVars = {};
+  let chipScrollRaf = 0;
 
   const doc = document;
   let langOverride = null;
@@ -389,7 +400,50 @@ export function mountSidebarPins() {
         /* 宿主页结构可能正在重渲染，下一轮再试 */
       }
     }
+    // 同步附加到侧栏插槽的插件 Shadow host（紧贴 archive 之后，不触碰原生 All 列表）
+    if (archive.isConnected && pluginSidebarNodes.size > 0) {
+      let refNode = archive.nextSibling;
+      for (const pNode of pluginSidebarNodes) {
+        if (pNode.parentElement !== parent) {
+          try {
+            parent.insertBefore(pNode, refNode);
+          } catch {}
+        }
+        refNode = pNode.nextSibling;
+      }
+    }
+    if (onSidebarAnchor && archive.isConnected) {
+      onSidebarAnchor({
+        mount(hostEl) {
+          pluginSidebarNodes.add(hostEl);
+          if (archive.parentElement) {
+            try {
+              archive.parentElement.insertBefore(hostEl, archive.nextSibling);
+            } catch {}
+          }
+        },
+        unmount(hostEl) {
+          pluginSidebarNodes.delete(hostEl);
+          try {
+            hostEl.remove();
+          } catch {}
+        },
+      });
+    }
+    applyOptVarsToHosts();
     return Boolean(state.pinnedHost?.isConnected && state.archiveHost?.isConnected);
+  }
+
+  function applyOptVarsToHosts() {
+    for (const host of [state.pinnedHost, state.archiveHost, state.chipHost]) {
+      if (!host) continue;
+      for (const prop of [...host.style]) {
+        if (prop.startsWith("--gb-opt-")) host.style.removeProperty(prop);
+      }
+      for (const [k, v] of Object.entries(lastOptVars)) {
+        if (k.startsWith("--gb-opt-")) host.style.setProperty(k, v);
+      }
+    }
   }
 
   function resolveScroller(row) {
@@ -779,6 +833,11 @@ export function mountSidebarPins() {
     if (dirtyTitles) {
       pruneTitles(rows);
       persist();
+      if (onChatsChange) {
+        try {
+          onChatsChange({ ...state.slice.titles });
+        } catch {}
+      }
     }
 
     const firstRow = rows.values().next().value;
@@ -845,11 +904,26 @@ export function mountSidebarPins() {
     { passive: true },
   );
 
-  // 侧栏滚动 / 窗口尺寸变化时，悬浮操作条跟随
+  // 接收插件宿主广播的光学主题变量（仅作用于 Shadow DOM host，不泄漏宿主页）
+  doc.addEventListener(
+    "gemini-bridge-opt-theme",
+    (event) => {
+      const vars = event?.detail?.vars;
+      lastOptVars = vars && typeof vars === "object" ? { ...vars } : {};
+      applyOptVarsToHosts();
+    },
+    { passive: true },
+  );
+
+  // 侧栏滚动 / 窗口尺寸变化时，使用 rAF 节流更新悬浮操作条位置，避免滚动期间布局抖动
   doc.addEventListener(
     "scroll",
     () => {
-      if (state.chipRow && state.chipPath) showChips(state.chipRow, state.chipPath);
+      if (!state.chipRow || !state.chipPath || chipScrollRaf) return;
+      chipScrollRaf = requestAnimationFrame(() => {
+        chipScrollRaf = 0;
+        if (state.chipRow && state.chipPath) showChips(state.chipRow, state.chipPath);
+      });
     },
     { passive: true, capture: true },
   );

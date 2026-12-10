@@ -133,6 +133,10 @@
     reportUsage: (cid, fiveH, weekly, resetsFive, resetsWeekly) =>
       sendOp("usage.snapshot", { cid, fiveH, weekly, resetsFive, resetsWeekly }),
     queryUsage: (cid, path, weekReset) => sendOp("usage.query", { cid, path, weekReset }),
+    queryUsageTelemetry: (cid = "", path = null, days = 182, weekReset = null) =>
+      sendOp("usage.telemetry", { cid, path, days, weekReset }),
+    pickWallpaper: () => sendOp("wallpaper.pick"),
+    clearWallpaper: () => sendOp("wallpaper.clear"),
     checkUpdate: (force = false) => sendOp("update.check", { force: Boolean(force) }),
     getDismissedUpdateVersion: () => storageGetRaw(DISMISSED_UPDATE_KEY, "").then((v) => String(v ?? "").trim()),
     setDismissedUpdateVersion: (value) => storageSetRaw(DISMISSED_UPDATE_KEY, String(value ?? "").trim()),
@@ -152,12 +156,46 @@
     onAccountConnectionsChange: (listener) => storageOnChangeRaw(ACCOUNT_CONNECTIONS_KEY, (v) => listener(v && typeof v === "object" && !Array.isArray(v) ? v : {})),
   };
 
+  // 初始化插件宿主系统（独立隔离，失败不影响主控制台与侧栏）
+  let pluginHost = null;
+  let overlayApi = null;
+  const PLUGIN_TRANSPORT_ALLOWLIST = new Set([
+    "usage.telemetry",
+    "usage.query",
+    "wallpaper.pick",
+    "wallpaper.clear",
+  ]);
+  try {
+    const [hostMod, prismManifestMod] = await Promise.all([
+      import(ext.runtime.getURL("plugin_host.js")),
+      import(ext.runtime.getURL("plugins/prism-web/manifest.js")),
+    ]);
+    pluginHost = hostMod.createPluginHost({
+      transportCall: (op, params = {}) => {
+        if (!PLUGIN_TRANSPORT_ALLOWLIST.has(op)) {
+          return Promise.reject(new Error(`宿主拒绝插件调用未放行操作: ${op}`));
+        }
+        return sendOp(op, params && typeof params === "object" ? params : {});
+      },
+      onHostThemeVars: (vars) => {
+        overlayApi?.applyOpticalThemeVars?.(vars);
+        document.dispatchEvent(new CustomEvent("gemini-bridge-opt-theme", { detail: { vars } }));
+      },
+    });
+    pluginHost.registerPlugin(prismManifestMod.PRISM_WEB_MANIFEST, { builtin: true });
+  } catch (err) {
+    console.warn("[Gemini Bridge] 插件宿主初始化失败，已降级为主控制台模式：", err);
+  }
+
   // 侧栏「置顶 / 归档」增强：独立模块，失败不影响主控制台
   try {
     const pinsMod = await (globalThis.browser?.runtime?.getURL
       ? import(browser.runtime.getURL("sidebar_pins.js"))
       : import(chrome.runtime.getURL("sidebar_pins.js")));
-    pinsMod.mountSidebarPins?.();
+    pinsMod.mountSidebarPins?.({
+      onSidebarAnchor: (anchor) => pluginHost?.provideSlotAnchor?.("sidebar", anchor),
+      onChatsChange: (titles) => pluginHost?.emitHostEvent?.("host:sidebar-chats", titles),
+    });
   } catch (err) {
     console.warn("[Gemini Bridge] 侧栏置顶/归档加载失败：", err);
   }
@@ -166,8 +204,14 @@
     const mod = await (globalThis.browser?.runtime?.getURL
       ? import(browser.runtime.getURL("bridge_overlay.js"))
       : import(chrome.runtime.getURL("bridge_overlay.js")));
-    mod.mountGeminiBridgeOverlay({ transport });
+    overlayApi = mod.mountGeminiBridgeOverlay({ transport, pluginHost });
   } catch (err) {
     console.error("[Gemini Bridge] 挂载页内控制台失败：", err);
+  }
+
+  if (pluginHost) {
+    pluginHost.start().catch((err) => {
+      console.warn("[Gemini Bridge] 启动插件宿主失败：", err);
+    });
   }
 })();

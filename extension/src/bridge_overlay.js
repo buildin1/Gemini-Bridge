@@ -217,21 +217,21 @@ const OVERLAY_CSS = `
 }
 
 .gb-root {
-  --bg: #17191f;
-  --bg-grad: linear-gradient(180deg, rgba(28, 30, 38, 0.96) 0%, rgba(20, 22, 27, 0.98) 100%);
-  --bg-deep: #101217;
-  --bg-elev: #22252e;
-  --bg-hover: #2b2f3a;
-  --border: rgba(255, 255, 255, 0.075);
-  --border-strong: rgba(255, 255, 255, 0.145);
-  --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.065);
-  --ink: #f1f3f8;
+  --bg: var(--gb-opt-bg, #17191f);
+  --bg-grad: var(--gb-opt-bg-grad, linear-gradient(180deg, rgba(28, 30, 38, 0.96) 0%, rgba(20, 22, 27, 0.98) 100%));
+  --bg-deep: var(--gb-opt-bg-deep, #101217);
+  --bg-elev: var(--gb-opt-bg-elev, #22252e);
+  --bg-hover: var(--gb-opt-bg-hover, #2b2f3a);
+  --border: var(--gb-opt-border, rgba(255, 255, 255, 0.075));
+  --border-strong: var(--gb-opt-border-strong, rgba(255, 255, 255, 0.145));
+  --inner-highlight: var(--gb-opt-highlight, inset 0 1px 0 rgba(255, 255, 255, 0.065));
+  --ink: var(--gb-opt-ink, #f1f3f8);
   --ink-sec: #b9c0ce;
-  --ink-muted: #7f8798;
-  --cobalt: #3b71f3;
+  --ink-muted: var(--gb-opt-ink-dim, #7f8798);
+  --cobalt: var(--gb-opt-accent, #3b71f3);
   --cobalt-grad: linear-gradient(180deg, #4b80ff 0%, #3164e3 100%);
   --cobalt-hover: linear-gradient(180deg, #5a8bff 0%, #3d70f0 100%);
-  --cobalt-soft: rgba(75, 128, 255, 0.14);
+  --cobalt-soft: var(--gb-opt-accent-soft, rgba(75, 128, 255, 0.14));
   --cobalt-soft-grad: linear-gradient(155deg, rgba(75, 128, 255, 0.19) 0%, rgba(51, 103, 232, 0.08) 100%);
   --cobalt-ink: #a4c6ff;
   --ok: #6fd8a0;
@@ -264,21 +264,21 @@ const OVERLAY_CSS = `
 }
 
 .gb-root[data-theme="light"] {
-  --bg: #ffffff;
-  --bg-grad: linear-gradient(180deg, #ffffff 0%, #f9fafd 100%);
-  --bg-deep: #f3f6fb;
-  --bg-elev: #ebf0f8;
-  --bg-hover: #e1e8f3;
-  --border: rgba(15, 23, 42, 0.085);
-  --border-strong: rgba(15, 23, 42, 0.16);
-  --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --ink: #11141c;
+  --bg: var(--gb-opt-bg, #ffffff);
+  --bg-grad: var(--gb-opt-bg-grad, linear-gradient(180deg, #ffffff 0%, #f9fafd 100%));
+  --bg-deep: var(--gb-opt-bg-deep, #f3f6fb);
+  --bg-elev: var(--gb-opt-bg-elev, #ebf0f8);
+  --bg-hover: var(--gb-opt-bg-hover, #e1e8f3);
+  --border: var(--gb-opt-border, rgba(15, 23, 42, 0.085));
+  --border-strong: var(--gb-opt-border-strong, rgba(15, 23, 42, 0.16));
+  --inner-highlight: var(--gb-opt-highlight, inset 0 1px 0 rgba(255, 255, 255, 0.9));
+  --ink: var(--gb-opt-ink, #11141c);
   --ink-sec: #485060;
-  --ink-muted: #727b8e;
-  --cobalt: #3367e8;
+  --ink-muted: var(--gb-opt-ink-dim, #727b8e);
+  --cobalt: var(--gb-opt-accent, #3367e8);
   --cobalt-grad: linear-gradient(180deg, #4276f5 0%, #2a5cd9 100%);
   --cobalt-hover: linear-gradient(180deg, #4f81fa 0%, #3466e5 100%);
-  --cobalt-soft: rgba(51, 103, 232, 0.1);
+  --cobalt-soft: var(--gb-opt-accent-soft, rgba(51, 103, 232, 0.1));
   --cobalt-soft-grad: linear-gradient(155deg, rgba(51, 103, 232, 0.12) 0%, rgba(51, 103, 232, 0.04) 100%);
   --cobalt-ink: #1f4ec7;
   --ok: #1d7a4a;
@@ -4945,7 +4945,7 @@ export function extractRevealableLocalPath(
   return null;
 }
 
-export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode = "closed" }) {
+export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode = "closed", pluginHost = null }) {
   const state = {
     theme,
     dashboard: null,
@@ -5111,6 +5111,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         };
       } finally {
         usageInFlight = null;
+        pluginHost?.emitHostEvent?.("host:usage", state.usage);
         renderBottom();
       }
       return state.usage;
@@ -5335,6 +5336,38 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   const topRoot = el("div", { class: "gb-root", "data-theme": state.theme });
   const bottomRoot = el("div", { class: "gb-root", "data-theme": state.theme });
   const particleLayer = el("div", { class: "gb-particle-layer", "aria-hidden": "true" });
+
+  // 插件持久插槽锚点：重渲染浮岛/设置抽屉时不销毁已挂载的插件 Shadow host
+  const pluginIslandAnchor = document.createElement("span");
+  pluginIslandAnchor.style.display = "inline-flex";
+  pluginIslandAnchor.style.alignItems = "center";
+  pluginIslandAnchor.style.gap = "4px";
+  const pluginSettingsAnchor = document.createElement("div");
+  pluginSettingsAnchor.style.display = "block";
+  let unsubPluginStatus = null;
+  if (pluginHost) {
+    pluginHost.provideSlotAnchor("island", pluginIslandAnchor);
+    pluginHost.provideSlotAnchor("settings", pluginSettingsAnchor);
+    pluginHost.emitHostEvent("host:theme", state.theme);
+    unsubPluginStatus = pluginHost.onStatusChange(() => {
+      if (destroyed) return;
+      renderBottom();
+      if (state.drawerTab === "settings") renderTop();
+    });
+  }
+
+  function applyOpticalThemeVars(varsMap) {
+    for (const root of [topRoot, bottomRoot]) {
+      for (const prop of [...root.style]) {
+        if (prop.startsWith("--gb-opt-")) root.style.removeProperty(prop);
+      }
+      if (varsMap && typeof varsMap === "object") {
+        for (const [k, v] of Object.entries(varsMap)) {
+          if (k.startsWith("--gb-opt-")) root.style.setProperty(k, v);
+        }
+      }
+    }
+  }
 
   topShadow.append(topStyle, topRoot);
   bottomShadow.append(bottomStyle, bottomRoot);
@@ -5661,6 +5694,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     state.theme = nextTheme;
     topRoot.setAttribute("data-theme", nextTheme);
     bottomRoot.setAttribute("data-theme", nextTheme);
+    pluginHost?.emitHostEvent?.("host:theme", nextTheme);
   }
 
   function setSkipWebConsent(enabled) {
@@ -8814,6 +8848,44 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           body.append(adv);
         }
       }
+      if (pluginHost) {
+        const pluginList = pluginHost.listPlugins();
+        const pluginBox = el("div", { class: "gb-box", "data-section": "ui-plugins" }, [
+          el("h4", { class: "gb-box-title", text: tr("plugins.sectionTitle") }),
+        ]);
+        if (pluginList.length === 0) {
+          pluginBox.append(el("div", { class: "gb-empty", text: tr("plugins.empty") }));
+        } else {
+          for (const p of pluginList) {
+            const toggle = el("input", {
+              type: "checkbox",
+              "data-plugin-toggle": p.id,
+              "aria-label": p.name,
+            });
+            toggle.checked = Boolean(p.enabled);
+            toggle.addEventListener("change", () => {
+              pluginHost.setPluginEnabled(p.id, toggle.checked);
+            });
+            const row = el("label", {
+              style: "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;cursor:pointer;",
+            }, [
+              el("span", { style: "min-width:0;" }, [
+                el("div", { style: "font-size:12.5px;font-weight:500;", text: `${p.name} v${p.version}` }),
+                el("div", {
+                  style: "font-size:11px;color:var(--ink-muted);",
+                  text: p.status === "error" && p.lastError ? `${tr("plugins.errorPrefix")}${p.lastError}` : p.description,
+                }),
+              ]),
+              toggle,
+            ]);
+            pluginBox.append(row);
+          }
+        }
+        if (pluginSettingsAnchor.childElementCount > 0) {
+          pluginBox.append(pluginSettingsAnchor);
+        }
+        body.append(pluginBox);
+      }
       body.append(renderVersionFooterNode());
     } else if (isNotes) {
       const notes = Array.isArray(dash.ownerNotes) ? dash.ownerNotes : [];
@@ -9715,9 +9787,12 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     const sig = `${currentPath}|${[...running].sort().join(",")}|${[...state.unreadTaskPaths].sort().join(",")}`;
     if (sig === state.taskSig) return;
     state.taskSig = sig;
-    document.dispatchEvent(new CustomEvent("gemini-bridge-session-tasks", {
-      detail: { running: [...running], unread: [...state.unreadTaskPaths] },
-    }));
+    if (typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      document.dispatchEvent(new CustomEvent("gemini-bridge-session-tasks", {
+        detail: { running: [...running], unread: [...state.unreadTaskPaths] },
+      }));
+    }
+    pluginHost?.emitHostEvent?.("host:tasks", { running: [...running], unread: [...state.unreadTaskPaths] });
   }
 
   function renderBottom(skipSync = false) {
@@ -10205,6 +10280,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         ]
       );
       settingsBtn.addEventListener("click", () => openOrToggleDrawer("settings"));
+      if (pluginIslandAnchor.childElementCount > 0) {
+        right.append(pluginIslandAnchor);
+      }
       right.append(settingsBtn);
     }
 
@@ -11095,6 +11173,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     unsubSkipStorage?.();
     unsubConnectorStorage?.();
     unsubAccountConnections?.();
+    unsubPluginStatus?.();
+    pluginHost?.detachSlotAnchor?.("island");
+    pluginHost?.detachSlotAnchor?.("settings");
     bottomRoot.removeEventListener("mouseenter", onIslandMouseEnter);
     bottomRoot.removeEventListener("mouseleave", onIslandMouseLeave);
     document.removeEventListener("keydown", onKeyDown);
@@ -11150,6 +11231,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   return {
     refresh: (reset = false) => refreshAll(reset, false),
     setTheme,
+    applyOpticalThemeVars,
     openDrawer: (tab) => {
       state.drawerTab = tab;
       state.moreSettingsOpen = false;

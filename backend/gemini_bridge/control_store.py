@@ -428,6 +428,73 @@ class Store(NoteRouting):
                 "previous_week_window": {"from": week_start, "to": week_end},
             }
 
+    def usage_telemetry(self, cid, chat_path=None, days=182, week_reset=None):
+        """只读遥测汇总（供 prism-web 仪表盘与近 6 个月热力图使用）。
+
+        只返回数据库真实存在的统计值；缺失指标（如缓存命中率、最近模型）显式返回 None。
+        """
+        summary = self.usage_summary(cid, chat_path=chat_path, week_reset=week_reset)
+        try:
+            span_days = max(1, min(366, int(days)))
+        except (TypeError, ValueError):
+            span_days = 182
+        since_ts = time.time() - span_days * 86400
+        with self.tx() as db:
+            gemini_scope = "cid IN (SELECT id FROM connections WHERE label LIKE 'Gemini%')"
+            agg = db.execute(
+                "SELECT COUNT(DISTINCT CASE WHEN chat_path <> '' THEN chat_path END) AS sessions, "
+                "COUNT(*) AS calls, "
+                "COALESCE(SUM(in_tokens + out_tokens), 0) AS total_tokens, "
+                "COUNT(DISTINCT date(created, 'unixepoch', 'localtime')) AS active_days "
+                "FROM usage_ledger WHERE " + gemini_scope
+            ).fetchone()
+            daily_rows = db.execute(
+                "SELECT date(created, 'unixepoch', 'localtime') AS day, "
+                "COUNT(*) AS calls, "
+                "COALESCE(SUM(in_tokens + out_tokens), 0) AS tokens, "
+                "COALESCE(SUM(usd), 0) AS usd "
+                "FROM usage_ledger WHERE " + gemini_scope + " AND created>=? "
+                "GROUP BY day ORDER BY day ASC",
+                (since_ts,),
+            ).fetchall()
+            snap = db.execute(
+                "SELECT five_h, weekly, resets_five, resets_weekly, created "
+                "FROM usage_snapshots WHERE " + gemini_scope + " ORDER BY created DESC LIMIT 1"
+            ).fetchone()
+        daily = [
+            {
+                "date": r["day"],
+                "calls": int(r["calls"] or 0),
+                "tokens": int(r["tokens"] or 0),
+                "usd": round(float(r["usd"] or 0.0), 4),
+            }
+            for r in daily_rows
+            if r["day"]
+        ]
+        quota = (
+            {
+                "fiveH": snap["five_h"],
+                "weekly": snap["weekly"],
+                "resetsFive": snap["resets_five"],
+                "resetsWeekly": snap["resets_weekly"],
+                "updatedAt": snap["created"],
+            }
+            if snap
+            else None
+        )
+        return {
+            **summary,
+            "sessions": int(agg["sessions"] or 0) if agg else 0,
+            "messages": int(agg["calls"] or 0) if agg else 0,
+            "totalTokens": int(agg["total_tokens"] or 0) if agg else 0,
+            "activeDays": int(agg["active_days"] or 0) if agg else 0,
+            "cacheHitRate": None,
+            "recentModel": None,
+            "quota": quota,
+            "daily": daily,
+            "days": span_days,
+        }
+
     def register_catalog(self, instance, config, links):
         with self.tx() as db:
             # A previous server could have exited during an invocation.

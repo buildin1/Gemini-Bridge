@@ -11,9 +11,10 @@ import uvicorn
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import PlainTextResponse
+from starlette.responses import PlainTextResponse, StreamingResponse
 
 from .workspace_admin import WorkspaceAdmin
+from .wallpaper_store import resolve_wallpaper_token
 from .settings import write_json
 from .command_runtime import register_commands
 from .files import add_file_tools, make_download_handler, make_upload_handler
@@ -188,6 +189,67 @@ def build_app(
     mcp.custom_route("/download/{ticket}", methods=["GET"])(
         make_download_handler(auth.consume_download_ticket, authorize=permissions.verify_ticket)
     )
+
+    @mcp.custom_route("/wallpaper/{token}", methods=["GET"])
+    async def wallpaper_stream(request):
+        # 仅允许本机 loopback 访问白名单壁纸，支持 Range 流式播放视频
+        req_host = (request.headers.get("host") or "").strip().lower()
+        if req_host not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            return PlainTextResponse("Forbidden", status_code=403, headers={"Cache-Control": "no-store"})
+        token = request.path_params.get("token", "")
+        entry = resolve_wallpaper_token(state, token)
+        if not entry:
+            return PlainTextResponse("Not found", status_code=404, headers={"Cache-Control": "no-store"})
+        file_path = entry["path"]
+        size = entry["size"]
+        mime = entry["mime"]
+        base_headers = {
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Accept-Ranges": "bytes",
+            "Access-Control-Allow-Origin": "https://gemini.google.com",
+        }
+        range_hdr = request.headers.get("range")
+        start = 0
+        end = size - 1
+        status_code = 200
+        if range_hdr and range_hdr.startswith("bytes="):
+            spec = range_hdr[6:].split(",", 1)[0].strip()
+            if "-" in spec:
+                s_part, e_part = spec.split("-", 1)
+                try:
+                    if s_part:
+                        start = int(s_part)
+                        end = int(e_part) if e_part else size - 1
+                    elif e_part:
+                        suffix = int(e_part)
+                        start = max(0, size - suffix)
+                        end = size - 1
+                except ValueError:
+                    return PlainTextResponse("Invalid Range", status_code=416, headers=base_headers)
+                if start < 0 or end >= size or start > end:
+                    return PlainTextResponse(
+                        "Range Not Satisfiable",
+                        status_code=416,
+                        headers={**base_headers, "Content-Range": f"bytes */{size}"},
+                    )
+                status_code = 206
+                base_headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+        length = end - start + 1
+        base_headers["Content-Length"] = str(length)
+
+        def iter_file(p, offset, remaining):
+            with open(p, "rb") as fh:
+                fh.seek(offset)
+                left = remaining
+                while left > 0:
+                    chunk = fh.read(min(65536, left))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
+                    yield chunk
+
+        return StreamingResponse(iter_file(file_path, start, length), status_code=status_code, media_type=mime, headers=base_headers)
 
     @mcp.custom_route("/healthz", methods=["GET"])
     async def health(request):

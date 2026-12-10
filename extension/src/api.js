@@ -185,6 +185,18 @@ export const reportUsage = (cid, fiveH, weekly, resetsFive, resetsWeekly) =>
 export const queryUsage = (cid, path, weekReset) =>
   request("usage.query", { cid, path, weekReset });
 
+export const queryUsageTelemetry = (cid = "", path = null, days = 182, weekReset = null) =>
+  request("usage.telemetry", {
+    ...(cid ? { cid } : {}),
+    ...(path ? { path } : {}),
+    days,
+    ...(weekReset ? { weekReset } : {}),
+  });
+
+export const pickWallpaper = () => request("wallpaper.pick");
+
+export const clearWallpaper = () => request("wallpaper.clear");
+
 export const setLanguage = (lang) =>
   request("prefs.setLanguage", { lang: String(lang ?? "auto") });
 
