@@ -5956,9 +5956,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   }
 
   function findGeminiSendButton(doc = document, pillEl = null) {
-    const scope = pillEl?.closest?.("input-area-v2, input-container") || doc.querySelector?.("input-area-v2") || doc;
+    const scope = pillEl?.closest?.("input-area-v2, input-container") || doc.querySelector?.("input-area-v2, input-container") || doc;
     const candidates = scope.querySelectorAll?.(
-      'button.send-button, button[aria-label*="Send" i], button[aria-label*="Submit" i], button[aria-label*="发送"], button[data-test-id*="send" i]'
+      'button.send-button, button[aria-label*="Send" i], button[aria-label*="Submit" i], button[aria-label*="发送"], button[aria-label*="提交"], button[data-test-id*="send" i]'
     ) || [];
     for (const btn of candidates) {
       if (btn.closest?.("[data-plugin], [data-gbpin]") || topHost.contains(btn) || bottomHost.contains(btn)) continue;
@@ -5983,16 +5983,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
     const targetName = effectiveConnectorName();
     if (hasConnectorMentionInEditor(editor, targetName)) return false;
-    // 若消息文本已自带会话编号且本轮刚刚挂载过，无需重复注入
-    if (!isHomeUrlPath(curPath)) {
-      if (tabFreshActivatedPaths.has(curPath) && hasSentConnectorInChat(document, targetName, 6)) {
-        return false;
-      }
-      if (hasSentConnectorInChat(document, targetName, 4)) {
-        tabFreshActivatedPaths.add(curPath);
-        return false;
-      }
-    }
+    // 只要当前输入框尚未挂载 @连接器芯片，每次发送都自动注入激活状态与会话编号，防止切换/长对话后服务端丢工具绑定
     return true;
   }
 
@@ -8879,7 +8870,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           class: "gb-toggle-pill",
           role: "switch",
           "aria-checked": String(state.autoAttachOnSend),
-          "aria-label": "发送时自动关联会话（免手动 @MCP）",
+          "aria-label": "每次发送自动注入激活状态（免手动 @MCP）",
         });
         autoAttachToggle.addEventListener("click", () => {
           setAutoAttachOnSend(!state.autoAttachOnSend);
@@ -8891,7 +8882,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
                 svgIcon("plug", 13),
               ]),
               el("div", { class: "gb-switch-info" }, [
-                el("div", { class: "gb-switch-title", text: "发送时自动关联会话（免手动 @MCP）" }),
+                el("div", { class: "gb-switch-title", text: "每次发送自动注入激活状态（免手动 @MCP）" }),
               ]),
             ]),
             autoAttachToggle,
@@ -11243,7 +11234,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       }
     }
   };
-  document.addEventListener("keydown", onKeyDown, true);
+  window.addEventListener("keydown", onKeyDown, true);
 
   const onResize = () => scheduleTrack(200, true);
   const onPopState = () => scheduleTrack(640, true);
@@ -11269,8 +11260,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     if (clickedBtn) {
       const btnHint = `${clickedBtn.getAttribute?.("aria-label") || ""} ${clickedBtn.textContent || ""}`.toLowerCase();
       const isSendClick =
-        clickedBtn.closest?.("input-area-v2") &&
-        (btnHint.includes("send") || btnHint.includes("submit") || btnHint.includes("发送") || clickedBtn.className?.includes?.("send"));
+        clickedBtn.closest?.("input-area-v2, input-container") &&
+        (btnHint.includes("send") || btnHint.includes("submit") || btnHint.includes("发送") || btnHint.includes("提交") || clickedBtn.className?.includes?.("send"));
       if (isSendClick) {
         const editor = findComposerEditor(document, cachedFound?.pill || null);
         if (editor && shouldAutoAttachOnSend(editor)) {
@@ -11304,7 +11295,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   window.addEventListener("pagehide", onPageHide);
   window.addEventListener("beforeunload", onPageHide);
   document.addEventListener("transitionend", onTransitionEnd, true);
-  document.addEventListener("click", onPageClick, true);
+  window.addEventListener("click", onPageClick, true);
 
   let pendingVisibleRescan = false;
   let mutateTimer = null;
@@ -11539,14 +11530,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     pluginHost?.detachSlotAnchor?.("settings");
     bottomRoot.removeEventListener("mouseenter", onIslandMouseEnter);
     bottomRoot.removeEventListener("mouseleave", onIslandMouseLeave);
-    document.removeEventListener("keydown", onKeyDown, true);
+    window.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("resize", onResize);
     window.removeEventListener("popstate", onPopState);
     window.removeEventListener("pageshow", onPageShow);
     window.removeEventListener("pagehide", onPageHide);
     window.removeEventListener("beforeunload", onPageHide);
     document.removeEventListener("transitionend", onTransitionEnd, true);
-    document.removeEventListener("click", onPageClick, true);
+    window.removeEventListener("click", onPageClick, true);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     observer.disconnect();
     if (bgConsentTimer) clearTimeout(bgConsentTimer);
