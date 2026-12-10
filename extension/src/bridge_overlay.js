@@ -6818,6 +6818,54 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     shuttleState.rafId = requestAnimationFrame(step);
   }
 
+  let cachedSidebarRight = 0;
+  let lastPluginLayoutKey = "";
+  function scanSidebarRight() {
+    try {
+      const vw = window.innerWidth || 1280;
+      const el = document.querySelector?.("bard-sidenav, side-navigation-v2, mat-sidenav, nav");
+      if (!el) return 0;
+      const r = el.getBoundingClientRect?.();
+      if (!r || r.width < 40 || r.right <= 0 || r.right > vw * 0.45) return 0;
+      return Math.round(r.right);
+    } catch {
+      return 0;
+    }
+  }
+  function emitPluginLayout(isHomeMode, curPath, pillRect, vw, vh, baseZ) {
+    if (!pluginHost?.emitHostEvent) return;
+    const pr = pillRect
+      ? {
+          left: Math.round(pillRect.left),
+          top: Math.round(pillRect.top),
+          right: Math.round(pillRect.right),
+          bottom: Math.round(pillRect.bottom),
+          width: Math.round(pillRect.width),
+          height: Math.round(pillRect.height),
+        }
+      : null;
+    const key = [
+      isHomeMode ? 1 : 0,
+      curPath,
+      cachedSidebarRight,
+      vw,
+      vh,
+      baseZ,
+      pr ? `${Math.round(pr.left / 2)}:${Math.round(pr.top / 2)}:${Math.round(pr.width / 2)}:${Math.round(pr.height / 2)}` : "none",
+    ].join("|");
+    if (key === lastPluginLayoutKey) return;
+    lastPluginLayoutKey = key;
+    pluginHost.emitHostEvent("host:layout", {
+      isHomeMode: Boolean(isHomeMode),
+      chatPath: curPath,
+      pillRect: pr,
+      sidebarRight: cachedSidebarRight,
+      vw,
+      vh,
+      baseZ,
+    });
+  }
+
   function syncAnchors(forceRescan = false) {
     const now = performance.now();
     const curPath = location.pathname || "/";
@@ -6870,6 +6918,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         }
       }
       cachedBaseZ = computeSafeZIndex(document);
+      cachedSidebarRight = scanSidebarRight();
     }
 
     // 优先复用已缓存的输入胶囊节点；路由切换或节点卸载时立刻重扫
@@ -7061,6 +7110,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         });
       }
       syncChatBottomClearance();
+      emitPluginLayout(isHomeMode, curPath, pillRect, vw, vh, baseZ);
     } else {
       restorePaddedContainer();
       restoreChatClearance();
@@ -7068,6 +7118,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       const modeFlipped = hasInitialAnchor && homeUrl !== lastIsHomeMode;
       lastIsHomeMode = homeUrl;
       const centerX = estimateMainCenterX(document, vw);
+      emitPluginLayout(homeUrl, curPath, null, vw, vh, baseZ);
 
       if (homeUrl) {
         const drawerWidth = Math.round(Math.min(680, vw - 28));

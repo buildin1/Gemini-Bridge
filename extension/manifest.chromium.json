@@ -47,6 +47,7 @@
         "plugins/prism-web/manifest.js",
         "plugins/prism-web/index.js",
         "plugins/prism-web/themes.js",
+        "plugins/prism-web/ambient_stage.js",
         "plugins/prism-web/telemetry_panel.js",
         "plugins/prism-web/companion.js",
         "plugins/prism-web/wallpaper.js",

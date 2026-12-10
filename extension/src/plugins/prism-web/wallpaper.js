@@ -1,8 +1,8 @@
 // Prism Web 本地只读壁纸层（仅允许原生宿主白名单本地图片/视频，严禁外链 URL 与脚本）
 //
 // 特性：
-// - 独立 Shadow DOM 固定背景层（pointer-events: none），不干扰页面交互
-// - 支持透明度、模糊、暗化遮罩调节
+// - 独立 Shadow DOM 固定背景层（pointer-events: none），暗色主题自动使用 screen 混合，避免被 Gemini 不透明底色遮挡
+// - 支持透明度、模糊、暗化遮罩调节，自动避让左侧边栏（跟随 host:layout.sidebarRight）
 // - 页面隐藏（visibilitychange）或窗口失焦（blur）时自动暂停视频，聚焦恢复，0fps 闲置功耗
 // - 插件关闭或卸载时彻底移除 DOM、视频句柄与事件监听
 
@@ -19,16 +19,20 @@ const WALLPAPER_CSS = `
     all: initial;
     position: fixed;
     inset: 0;
-    z-index: 0;
+    z-index: 1;
     pointer-events: none;
     overflow: hidden;
   }
   .pw-wp-root {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     pointer-events: none;
     overflow: hidden;
     contain: strict;
+    transition: left 240ms cubic-bezier(0.22, 1.18, 0.36, 1);
   }
   .pw-wp-media {
     position: absolute;
@@ -45,13 +49,18 @@ const WALLPAPER_CSS = `
     background: #000000;
     pointer-events: none;
   }
+  @media (prefers-reduced-motion: reduce) {
+    .pw-wp-root { transition: none !important; }
+  }
 `;
 
-export function createWallpaperController({ ctx }) {
+export function createWallpaperController({ ctx, getPreset = null }) {
   let slotHandle = null;
+  let rootEl = null;
   let mediaEl = null;
   let dimEl = null;
   let currentCfg = null;
+  let sidebarRight = 0;
   let onVis = null;
   let onBlur = null;
   let onFocus = null;
@@ -89,6 +98,13 @@ export function createWallpaperController({ ctx }) {
     window.addEventListener("focus", onFocus, { passive: true });
   }
 
+  function syncThemeAndBounds() {
+    if (!rootEl) return;
+    const isLight = getPreset?.()?.kind === "light";
+    rootEl.style.mixBlendMode = isLight ? "multiply" : "screen";
+    rootEl.style.left = `${Math.max(0, Math.round(sidebarRight || 0))}px`;
+  }
+
   function applyVisualFilters(cfg) {
     if (!mediaEl || !dimEl) return;
     const opacity = Math.min(1, Math.max(0.05, Number(cfg.opacity ?? 0.28)));
@@ -96,7 +112,8 @@ export function createWallpaperController({ ctx }) {
     const dim = Math.min(0.85, Math.max(0, Number(cfg.dim ?? 0.35)));
     mediaEl.style.opacity = String(opacity);
     mediaEl.style.filter = blur > 0 ? `blur(${blur}px)` : "none";
-    dimEl.style.opacity = String(dim);
+    dimEl.style.opacity = String(dim * 0.45);
+    syncThemeAndBounds();
   }
 
   function unmount() {
@@ -108,6 +125,7 @@ export function createWallpaperController({ ctx }) {
         mediaEl.load();
       } catch {}
     }
+    rootEl = null;
     mediaEl = null;
     dimEl = null;
     currentCfg = null;
@@ -150,6 +168,7 @@ export function createWallpaperController({ ctx }) {
 
       const root = document.createElement("div");
       root.className = "pw-wp-root";
+      rootEl = root;
 
       if (cfg.kind === "video") {
         const video = document.createElement("video");
@@ -186,6 +205,13 @@ export function createWallpaperController({ ctx }) {
 
   return {
     apply,
+    updateLayout(nextLayout) {
+      if (typeof nextLayout?.sidebarRight === "number") {
+        sidebarRight = nextLayout.sidebarRight;
+        syncThemeAndBounds();
+      }
+    },
+    refreshTheme: syncThemeAndBounds,
     dispose: unmount,
   };
 }

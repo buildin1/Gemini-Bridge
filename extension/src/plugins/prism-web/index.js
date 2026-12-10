@@ -1,5 +1,6 @@
 // Prism Web 插件入口（实现标准 mount / update / unmount 生命周期）
 
+import { createAmbientStageController } from "./ambient_stage.js";
 import { createCompanionController } from "./companion.js";
 import { createSidebarPartitionsController } from "./sidebar_partitions.js";
 import { createTelemetryPanelController } from "./telemetry_panel.js";
@@ -15,6 +16,7 @@ import { createWallpaperController } from "./wallpaper.js";
 const DEFAULT_CONFIG = Object.freeze({
   themePreset: "auto", // auto | obsidian | warm | crystal | alabaster
   opticalTheme: true,
+  ambientCanvas: true,
   springMotion: true,
   companionEnabled: true,
   partitionsEnabled: true,
@@ -189,6 +191,7 @@ function mergeConfig(stored) {
   return {
     themePreset: typeof s.themePreset === "string" ? s.themePreset : DEFAULT_CONFIG.themePreset,
     opticalTheme: s.opticalTheme !== undefined ? Boolean(s.opticalTheme) : DEFAULT_CONFIG.opticalTheme,
+    ambientCanvas: s.ambientCanvas !== undefined ? Boolean(s.ambientCanvas) : DEFAULT_CONFIG.ambientCanvas,
     springMotion: s.springMotion !== undefined ? Boolean(s.springMotion) : DEFAULT_CONFIG.springMotion,
     companionEnabled:
       s.companionEnabled !== undefined ? Boolean(s.companionEnabled) : DEFAULT_CONFIG.companionEnabled,
@@ -206,6 +209,7 @@ let runtime = null;
 export async function mount(ctx) {
   let hostTheme = ctx.events.getHostSnapshot("host:theme") || "dark";
   let hostUsage = ctx.events.getHostSnapshot("host:usage") || null;
+  let hostLayout = ctx.events.getHostSnapshot("host:layout") || null;
   let config = mergeConfig(await ctx.storage.get("config", "main", DEFAULT_CONFIG));
 
   const getPreset = () => resolveThemePreset(config.themePreset, hostTheme);
@@ -218,10 +222,18 @@ export async function mount(ctx) {
     getHostUsage: () => hostUsage,
   });
 
+  const ambient = createAmbientStageController({
+    ctx,
+    getPreset,
+    getMotion,
+  });
+
   const companion = createCompanionController({
     ctx,
     getPreset,
     getMotion,
+    onOpenTelemetry: () => telemetry.open(),
+    onPulse: (x, y, strength) => ambient.pulseAt(x, y, strength),
     onDisable: async () => {
       config = { ...config, companionEnabled: false };
       await ctx.storage.set("config", "main", config);
@@ -229,7 +241,7 @@ export async function mount(ctx) {
     },
   });
 
-  const wallpaper = createWallpaperController({ ctx });
+  const wallpaper = createWallpaperController({ ctx, getPreset });
 
   const partitions = createSidebarPartitionsController({
     ctx,
@@ -256,16 +268,24 @@ export async function mount(ctx) {
     if (settingsStyle) {
       settingsStyle.textContent = `${buildThemeVarsCss(preset, { springMotion: config.springMotion })}\n${SETTINGS_CSS}`;
     }
+    ambient.refreshTheme();
     telemetry.refreshTheme();
     companion.refreshTheme();
+    wallpaper.refreshTheme();
     partitions.refreshTheme();
   }
 
   function applyAllFeatures() {
     applyThemeEverywhere();
+    ambient.setEnabled(config.ambientCanvas);
     companion.setEnabled(config.companionEnabled);
     partitions.setEnabled(config.partitionsEnabled);
     wallpaper.apply(config.wallpaper);
+    if (hostLayout) {
+      ambient.updateLayout(hostLayout);
+      companion.updateLayout(hostLayout);
+      wallpaper.updateLayout(hostLayout);
+    }
   }
 
   async function saveConfig(next) {
@@ -295,7 +315,7 @@ export async function mount(ctx) {
     };
   });
 
-  // 2. 设置插槽：光学配色、弹簧动效、像素伙伴、壁纸与分区开关
+  // 2. 设置插槽：光学配色、动态画布、弹簧动效、像素伙伴、壁纸与分区开关
   function renderSettings() {
     if (!settingsSlot) return;
     const { shadow, container } = settingsSlot;
@@ -363,6 +383,9 @@ export async function mount(ctx) {
     const rowOptical = addToggleRow(t("prism.settings.opticalTheme"), config.opticalTheme, (v) =>
       saveConfig({ ...config, opticalTheme: v })
     );
+    const rowAmbient = addToggleRow(t("prism.settings.ambientCanvas"), config.ambientCanvas, (v) =>
+      saveConfig({ ...config, ambientCanvas: v })
+    );
     const rowSpring = addToggleRow(t("prism.settings.springMotion"), config.springMotion, (v) =>
       saveConfig({ ...config, springMotion: v })
     );
@@ -429,7 +452,7 @@ export async function mount(ctx) {
     }
     wpRow.append(wpLeft, wpActs);
 
-    root.append(head, swatches, rowOptical, rowSpring, rowPet, rowPart, wpRow);
+    root.append(head, swatches, rowOptical, rowAmbient, rowSpring, rowPet, rowPart, wpRow);
 
     if (config.wallpaper.enabled) {
       const sliders = document.createElement("div");
@@ -478,6 +501,13 @@ export async function mount(ctx) {
     applyThemeEverywhere();
   });
 
+  ctx.events.on("host:layout", (nextLayout) => {
+    hostLayout = nextLayout || null;
+    ambient.updateLayout(hostLayout);
+    companion.updateLayout(hostLayout);
+    wallpaper.updateLayout(hostLayout);
+  });
+
   ctx.events.on("host:usage", (nextUsage) => {
     hostUsage = nextUsage;
     if (telemetry.isOpen()) telemetry.refreshTheme();
@@ -485,7 +515,9 @@ export async function mount(ctx) {
 
   ctx.events.on("host:tasks", (detail) => {
     const running = Array.isArray(detail?.running) ? detail.running : [];
-    companion.setBusy(running.length > 0);
+    const isBusy = running.length > 0;
+    companion.setBusy(isBusy);
+    ambient.setBusy(isBusy);
   });
 
   ctx.events.on("host:sidebar-chats", (chatsMap) => {
@@ -509,6 +541,7 @@ export async function mount(ctx) {
       }
     },
     dispose() {
+      ambient.dispose();
       telemetry.dispose();
       companion.dispose();
       wallpaper.dispose();
