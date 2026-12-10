@@ -5044,6 +5044,15 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
     // 是否自动跳过网页权限确认
     skipWebConsent: false,
+    // 发送消息前自动关联当前会话（免手动 @MCP 与填入会话编号）
+    autoAttachOnSend: (() => {
+      try {
+        return globalThis.localStorage?.getItem("gemini_bridge_auto_attach_v1") !== "0";
+      } catch {
+        return true;
+      }
+    })(),
+    autoSending: false,
     // Gemini 网页 @ 菜单挂载的目标 MCP 连接名称（空字符串表示回退至 transport.defaultConnectorName）
     connectorName: "",
     connectorNameDraft: "",
@@ -5746,6 +5755,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     scanWebConsent();
   }
 
+  function setAutoAttachOnSend(enabled) {
+    state.autoAttachOnSend = Boolean(enabled);
+    try {
+      globalThis.localStorage?.setItem("gemini_bridge_auto_attach_v1", state.autoAttachOnSend ? "1" : "0");
+    } catch {}
+    renderAll();
+  }
+
   function closeDrawerWithSmoothIsland() {
     state.drawerTab = null;
     state.moreSettingsOpen = false;
@@ -5789,6 +5806,10 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
   const ACTIVATED_PATHS_KEY = "gemini_bridge_activated_paths_v1";
   const DEACTIVATED_PATHS_KEY = "gemini_bridge_deactivated_paths_v1";
+  // 仅在当前标签页生命周期内记录“本轮已确认关联且上下文新鲜”的会话路径；
+  // 切会话多了或页面重载后，若近期消息轮次里没有 @MCP/会话编号，将在用户下次发消息时自动无感补挂。
+  const tabFreshActivatedPaths = new Set();
+  let bypassAutoAttachOnce = false;
   let homeDraftKey = null;
   let pendingHomeTicket = null;
   const firstUserTurn = () => document.querySelector("user-query, [data-message-author-role='user']");
@@ -5802,12 +5823,20 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     }
     pending.path = pathname;
     pending.expires ??= Date.now() + 30000;
-    const first = firstUserTurn();
-    const firstText = first?.textContent || "";
-    if (!firstText.includes(pending.marker) && !extractTicketTokens(firstText).some((t) => t.toLowerCase() === pending.token.toLowerCase())) {
+    const turns = document.querySelectorAll("user-query, [data-message-author-role='user']");
+    let matched = false;
+    for (const turn of turns) {
+      const txt = turn?.textContent || "";
+      if (txt.includes(pending.marker) || extractTicketTokens(txt).some((t) => t.toLowerCase() === pending.token.toLowerCase())) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
       return;
     }
     pendingHomeTicket = null;
+    tabFreshActivatedPaths.add(pathname);
     // Bind only if the user's sent message contains this tab's pending ticket.
     // The explicit fill action also retries this local binding after reload.
     transport.chatTicket(pending.cid, pathname, pending.token)
@@ -5864,7 +5893,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     state.activatedChatPaths.delete(p);
   }
 
-  function persistPathSet(key, targetSet, maxItems = 100) {
+  function persistPathSet(key, targetSet, maxItems = 500) {
     try {
       const arr = [...targetSet].slice(-maxItems);
       globalThis.localStorage?.setItem(key, JSON.stringify(arr));
@@ -5873,6 +5902,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
   function markChatPathActivated(pathname) {
     if (!pathname || isHomeUrlPath(pathname)) return;
+    tabFreshActivatedPaths.add(pathname);
     if (state.deactivatedChatPaths.delete(pathname)) {
       persistPathSet(DEACTIVATED_PATHS_KEY, state.deactivatedChatPaths);
     }
@@ -5884,6 +5914,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
   function unmarkChatPathActivated(pathname) {
     if (!pathname) return;
+    tabFreshActivatedPaths.delete(pathname);
     if (!isHomeUrlPath(pathname) && !state.deactivatedChatPaths.has(pathname)) {
       state.deactivatedChatPaths.add(pathname);
       persistPathSet(DEACTIVATED_PATHS_KEY, state.deactivatedChatPaths);
@@ -5893,10 +5924,11 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     }
   }
 
-  function hasSentConnectorInChat(doc, targetName) {
+  function hasSentConnectorInChat(doc, targetName, maxRecentTurns = 0) {
     if (!doc?.querySelectorAll) return false;
-    const turns = doc.querySelectorAll("user-query, [data-message-author-role='user']");
-    if (!turns || turns.length === 0) return false;
+    const allTurns = [...doc.querySelectorAll("user-query, [data-message-author-role='user']")];
+    if (allTurns.length === 0) return false;
+    const turns = maxRecentTurns > 0 ? allTurns.slice(-maxRecentTurns) : allTurns;
     const wanted = String(targetName ?? "").trim().toLowerCase();
     for (const turn of turns) {
       const txt = String(turn?.textContent ?? "");
@@ -5909,6 +5941,98 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       if (wanted && txt.toLowerCase().includes(wanted)) return true;
     }
     return false;
+  }
+
+  function hasOpenNativeOverlayMenu(doc = document) {
+    const nodes = doc.querySelectorAll?.(
+      '.cdk-overlay-pane [role="menu"], .cdk-overlay-pane [role="listbox"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane .mat-mdc-menu-panel, .cdk-overlay-pane .mat-mdc-autocomplete-panel, at-mentions-menu'
+    );
+    if (!nodes) return false;
+    for (const n of nodes) {
+      const r = n.getBoundingClientRect?.();
+      if (r && r.width > 16 && r.height > 16) return true;
+    }
+    return false;
+  }
+
+  function findGeminiSendButton(doc = document, pillEl = null) {
+    const scope = pillEl?.closest?.("input-area-v2, input-container") || doc.querySelector?.("input-area-v2") || doc;
+    const candidates = scope.querySelectorAll?.(
+      'button.send-button, button[aria-label*="Send" i], button[aria-label*="Submit" i], button[aria-label*="发送"], button[data-test-id*="send" i]'
+    ) || [];
+    for (const btn of candidates) {
+      if (btn.closest?.("[data-plugin], [data-gbpin]") || topHost.contains(btn) || bottomHost.contains(btn)) continue;
+      const r = btn.getBoundingClientRect?.();
+      if (!r || r.width < 12 || r.height < 12) continue;
+      if (btn.disabled || btn.getAttribute("aria-disabled") === "true") continue;
+      return btn;
+    }
+    return null;
+  }
+
+  function shouldAutoAttachOnSend(editor) {
+    if (!state.autoAttachOnSend || state.activatingConnector || state.autoSending || bypassAutoAttachOnce) return false;
+    if (!editor || !editor.isConnected) return false;
+    if (state.dashboard?.enforcement === "active" && (state.dashboard?.connections?.length ?? 0) === 0) return false;
+    if (!state.selectedConnectionId && !(state.dashboard?.connections?.length > 0)) return false;
+    const curPath = location.pathname || "/";
+    if (state.deactivatedChatPaths.has(curPath)) return false;
+
+    const plain = getEditorPlainText(editor).replace(/[\u200b-\u200d\ufeff]/g, "").trim();
+    if (!plain) return false;
+
+    const targetName = effectiveConnectorName();
+    if (hasConnectorMentionInEditor(editor, targetName)) return false;
+    // 若消息文本已自带会话编号且本轮刚刚挂载过，无需重复注入
+    if (!isHomeUrlPath(curPath)) {
+      if (tabFreshActivatedPaths.has(curPath) && hasSentConnectorInChat(document, targetName, 6)) {
+        return false;
+      }
+      if (hasSentConnectorInChat(document, targetName, 4)) {
+        tabFreshActivatedPaths.add(curPath);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  async function autoAttachAndSend(editor) {
+    if (state.autoSending) return;
+    state.autoSending = true;
+    const startPath = location.pathname || "/";
+    try {
+      const res = await triggerActivateConnector();
+      if (destroyed || location.pathname !== startPath) return;
+      if (res?.status === "activated" || res?.status === "already_active") {
+        if (!isHomeUrlPath(startPath)) {
+          markChatPathActivated(startPath);
+        }
+        await new Promise((r) => requestAnimationFrame(r));
+        await new Promise((r) => setTimeout(r, 40));
+        if (destroyed || location.pathname !== startPath) return;
+        const sendBtn = findGeminiSendButton(document, cachedFound?.pill || null);
+        if (sendBtn) {
+          bypassAutoAttachOnce = true;
+          try {
+            sendBtn.click();
+          } finally {
+            setTimeout(() => { bypassAutoAttachOnce = false; }, 120);
+          }
+          return;
+        }
+        const ed = findComposerEditor(document, cachedFound?.pill || null);
+        if (ed) {
+          bypassAutoAttachOnce = true;
+          try {
+            ed.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+          } finally {
+            setTimeout(() => { bypassAutoAttachOnce = false; }, 120);
+          }
+        }
+      }
+    } finally {
+      state.autoSending = false;
+    }
   }
 
   function isConnectorActiveNow() {
@@ -7506,7 +7630,18 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     const curPath = location.pathname || "/";
     if (!cid || isHomeUrlPath(curPath)) return null;
     const list = Array.isArray(dash?.chatSessions) ? dash.chatSessions : [];
-    return list.find((s) => s.cid === cid && s.path === curPath) || null;
+    const exact = list.find((s) => s.cid === cid && s.path === curPath);
+    if (exact) return exact;
+    // 兼容同源多条 Gemini 连接切换后，旧连接上仍保留的会话票据记录
+    const geminiCids = new Set(
+      (Array.isArray(dash?.connections) ? dash.connections : [])
+        .filter((c) => /^Gemini\b/i.test(String(c?.label || "")))
+        .map((c) => c.id)
+    );
+    if (geminiCids.has(cid)) {
+      return list.find((s) => geminiCids.has(s.cid) && s.path === curPath) || null;
+    }
+    return null;
   }
 
   async function submitSessionMode(mode) {
@@ -8736,6 +8871,30 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
               ]),
             ]),
             skipToggle,
+          ])
+        );
+
+        const autoAttachToggle = el("button", {
+          type: "button",
+          class: "gb-toggle-pill",
+          role: "switch",
+          "aria-checked": String(state.autoAttachOnSend),
+          "aria-label": "发送时自动关联会话（免手动 @MCP）",
+        });
+        autoAttachToggle.addEventListener("click", () => {
+          setAutoAttachOnSend(!state.autoAttachOnSend);
+        });
+        body.append(
+          el("div", { class: "gb-switch-row", "data-on": String(state.autoAttachOnSend) }, [
+            el("div", { class: "gb-switch-left" }, [
+              el("span", { class: "gb-icon-badge", "data-tone": state.autoAttachOnSend ? "cobalt" : "neutral" }, [
+                svgIcon("plug", 13),
+              ]),
+              el("div", { class: "gb-switch-info" }, [
+                el("div", { class: "gb-switch-title", text: "发送时自动关联会话（免手动 @MCP）" }),
+              ]),
+            ]),
+            autoAttachToggle,
           ])
         );
 
@@ -11036,10 +11195,20 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   }
 
   const onKeyDown = (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !event.ctrlKey && !event.altKey && !event.metaKey) {
       const path = event.composedPath?.() ?? [event.target];
       const inOverlay = path.some((n) => n === topHost || n === bottomHost);
-      if (!inOverlay) {
+      if (!inOverlay && !hasOpenNativeOverlayMenu(document)) {
+        const editor = findComposerEditor(document, cachedFound?.pill || null);
+        if (editor && path.some((n) => n === editor || (n instanceof Element && editor.contains?.(n)))) {
+          if (shouldAutoAttachOnSend(editor)) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.stopImmediatePropagation();
+            autoAttachAndSend(editor);
+            return;
+          }
+        }
         commitPendingDraftActivation();
       }
       // 发送首条消息启动会话时，跟随输入框下滑动画贴身过渡
@@ -11074,7 +11243,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       }
     }
   };
-  document.addEventListener("keydown", onKeyDown);
+  document.addEventListener("keydown", onKeyDown, true);
 
   const onResize = () => scheduleTrack(200, true);
   const onPopState = () => scheduleTrack(640, true);
@@ -11097,10 +11266,23 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       return;
     }
     const clickedBtn = target?.closest?.("button");
-    if (clickedBtn && state.connectorDraftActive) {
+    if (clickedBtn) {
       const btnHint = `${clickedBtn.getAttribute?.("aria-label") || ""} ${clickedBtn.textContent || ""}`.toLowerCase();
-      if (btnHint.includes("send") || btnHint.includes("发送") || clickedBtn.className?.includes?.("send")) {
-        commitPendingDraftActivation();
+      const isSendClick =
+        clickedBtn.closest?.("input-area-v2") &&
+        (btnHint.includes("send") || btnHint.includes("submit") || btnHint.includes("发送") || clickedBtn.className?.includes?.("send"));
+      if (isSendClick) {
+        const editor = findComposerEditor(document, cachedFound?.pill || null);
+        if (editor && shouldAutoAttachOnSend(editor)) {
+          event.preventDefault();
+          event.stopPropagation();
+          event.stopImmediatePropagation();
+          autoAttachAndSend(editor);
+          return;
+        }
+        if (state.connectorDraftActive) {
+          commitPendingDraftActivation();
+        }
       }
     }
     // 提前刷新停泊坐标接力（防止点击 <a> 发起新对话触发跨文档重载时丢掉起飞位置）
@@ -11357,7 +11539,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     pluginHost?.detachSlotAnchor?.("settings");
     bottomRoot.removeEventListener("mouseenter", onIslandMouseEnter);
     bottomRoot.removeEventListener("mouseleave", onIslandMouseLeave);
-    document.removeEventListener("keydown", onKeyDown);
+    document.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("resize", onResize);
     window.removeEventListener("popstate", onPopState);
     window.removeEventListener("pageshow", onPageShow);
