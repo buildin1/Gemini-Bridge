@@ -2,6 +2,7 @@
 
 import { createAmbientStageController } from "./ambient_stage.js";
 import { createCompanionController } from "./companion.js";
+import { createHomeWorkbenchController } from "./home_workbench.js";
 import { createSidebarPartitionsController } from "./sidebar_partitions.js";
 import { createTelemetryPanelController } from "./telemetry_panel.js";
 import {
@@ -16,6 +17,7 @@ import { createWallpaperController } from "./wallpaper.js";
 const DEFAULT_CONFIG = Object.freeze({
   themePreset: "auto", // auto | obsidian | warm | crystal | alabaster
   opticalTheme: true,
+  homeWorkbench: true,
   ambientCanvas: true,
   springMotion: true,
   companionEnabled: true,
@@ -191,6 +193,7 @@ function mergeConfig(stored) {
   return {
     themePreset: typeof s.themePreset === "string" ? s.themePreset : DEFAULT_CONFIG.themePreset,
     opticalTheme: s.opticalTheme !== undefined ? Boolean(s.opticalTheme) : DEFAULT_CONFIG.opticalTheme,
+    homeWorkbench: s.homeWorkbench !== undefined ? Boolean(s.homeWorkbench) : DEFAULT_CONFIG.homeWorkbench,
     ambientCanvas: s.ambientCanvas !== undefined ? Boolean(s.ambientCanvas) : DEFAULT_CONFIG.ambientCanvas,
     springMotion: s.springMotion !== undefined ? Boolean(s.springMotion) : DEFAULT_CONFIG.springMotion,
     companionEnabled:
@@ -228,12 +231,20 @@ export async function mount(ctx) {
     getMotion,
   });
 
+  const homeWorkbench = createHomeWorkbenchController({
+    ctx,
+    getPreset,
+    getMotion,
+    getHostUsage: () => hostUsage,
+    onOpenFullModal: () => telemetry.open(),
+  });
+
   const companion = createCompanionController({
     ctx,
     getPreset,
     getMotion,
     onOpenTelemetry: () => telemetry.open(),
-    onPulse: (x, y, strength) => ambient.pulseAt(x, y, strength),
+    onPulse: (x, y, strength, color) => ambient.pulseAt(x, y, strength, color),
     onDisable: async () => {
       config = { ...config, companionEnabled: false };
       await ctx.storage.set("config", "main", config);
@@ -269,6 +280,7 @@ export async function mount(ctx) {
       settingsStyle.textContent = `${buildThemeVarsCss(preset, { springMotion: config.springMotion })}\n${SETTINGS_CSS}`;
     }
     ambient.refreshTheme();
+    homeWorkbench.refreshTheme();
     telemetry.refreshTheme();
     companion.refreshTheme();
     wallpaper.refreshTheme();
@@ -278,11 +290,13 @@ export async function mount(ctx) {
   function applyAllFeatures() {
     applyThemeEverywhere();
     ambient.setEnabled(config.ambientCanvas);
+    homeWorkbench.setEnabled(config.homeWorkbench);
     companion.setEnabled(config.companionEnabled);
     partitions.setEnabled(config.partitionsEnabled);
     wallpaper.apply(config.wallpaper);
     if (hostLayout) {
       ambient.updateLayout(hostLayout);
+      homeWorkbench.updateLayout(hostLayout);
       companion.updateLayout(hostLayout);
       wallpaper.updateLayout(hostLayout);
     }
@@ -315,7 +329,7 @@ export async function mount(ctx) {
     };
   });
 
-  // 2. 设置插槽：光学配色、动态画布、弹簧动效、像素伙伴、壁纸与分区开关
+  // 2. 设置插槽：光学配色、反重力工作台、动态画布、弹簧动效、像素伙伴、壁纸与分区开关
   function renderSettings() {
     if (!settingsSlot) return;
     const { shadow, container } = settingsSlot;
@@ -382,6 +396,9 @@ export async function mount(ctx) {
 
     const rowOptical = addToggleRow(t("prism.settings.opticalTheme"), config.opticalTheme, (v) =>
       saveConfig({ ...config, opticalTheme: v })
+    );
+    const rowHome = addToggleRow(t("prism.settings.homeWorkbench"), config.homeWorkbench, (v) =>
+      saveConfig({ ...config, homeWorkbench: v })
     );
     const rowAmbient = addToggleRow(t("prism.settings.ambientCanvas"), config.ambientCanvas, (v) =>
       saveConfig({ ...config, ambientCanvas: v })
@@ -452,7 +469,7 @@ export async function mount(ctx) {
     }
     wpRow.append(wpLeft, wpActs);
 
-    root.append(head, swatches, rowOptical, rowAmbient, rowSpring, rowPet, rowPart, wpRow);
+    root.append(head, swatches, rowOptical, rowHome, rowAmbient, rowSpring, rowPet, rowPart, wpRow);
 
     if (config.wallpaper.enabled) {
       const sliders = document.createElement("div");
@@ -495,7 +512,7 @@ export async function mount(ctx) {
     };
   });
 
-  // 订阅宿主事件（不直接访问 bridge_overlay / sidebar_pins 内部变量）
+  // 订阅宿主事件
   ctx.events.on("host:theme", (nextTheme) => {
     hostTheme = nextTheme === "light" ? "light" : "dark";
     applyThemeEverywhere();
@@ -504,12 +521,14 @@ export async function mount(ctx) {
   ctx.events.on("host:layout", (nextLayout) => {
     hostLayout = nextLayout || null;
     ambient.updateLayout(hostLayout);
+    homeWorkbench.updateLayout(hostLayout);
     companion.updateLayout(hostLayout);
     wallpaper.updateLayout(hostLayout);
   });
 
   ctx.events.on("host:usage", (nextUsage) => {
     hostUsage = nextUsage;
+    homeWorkbench.refreshTheme();
     if (telemetry.isOpen()) telemetry.refreshTheme();
   });
 
@@ -526,6 +545,7 @@ export async function mount(ctx) {
 
   ctx.i18n.onChange(() => {
     renderSettings();
+    homeWorkbench.refreshTheme();
     telemetry.refreshTheme();
     partitions.refreshTheme();
   });
@@ -542,6 +562,7 @@ export async function mount(ctx) {
     },
     dispose() {
       ambient.dispose();
+      homeWorkbench.dispose();
       telemetry.dispose();
       companion.dispose();
       wallpaper.dispose();
