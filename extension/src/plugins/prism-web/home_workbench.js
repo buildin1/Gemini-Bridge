@@ -59,6 +59,12 @@ const HOME_LAYOUT_CSS = `
     z-index: 30 !important;
   }
   chat-window input-container .input-area-container {
+    position: relative !important;
+    top: auto !important;
+    bottom: auto !important;
+    left: auto !important;
+    right: auto !important;
+    transform: none !important;
     height: auto !important;
     min-height: 0 !important;
     flex: none !important;
