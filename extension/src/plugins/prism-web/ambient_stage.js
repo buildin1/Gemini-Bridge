@@ -222,6 +222,12 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
   let canvasEl = null;
   let g = null;
   let surfaceStyleEl = null;
+  let brandTextEl = null;
+  let brandTextOrig = "";
+  let brandOrigIconEl = null;
+  let brandOrigIconDisplay = "";
+  let brandAgIconEl = null;
+  let brandRetryTimer = null;
 
   let baseCanvas = null;
   let baseCols = 0;
@@ -755,10 +761,134 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
     g = null;
   }
 
+  function restoreAntigravityBrand() {
+    clearTimeout(brandRetryTimer);
+    brandRetryTimer = null;
+    if (brandAgIconEl) {
+      try {
+        brandAgIconEl.remove();
+      } catch {}
+      brandAgIconEl = null;
+    }
+    if (brandOrigIconEl) {
+      try {
+        brandOrigIconEl.style.display = brandOrigIconDisplay;
+        brandOrigIconEl.removeAttribute("data-pw-brand-orig-icon");
+      } catch {}
+      brandOrigIconEl = null;
+      brandOrigIconDisplay = "";
+    }
+    if (brandTextEl) {
+      try {
+        if (brandTextEl.textContent === "Antigravity") {
+          brandTextEl.textContent = brandTextOrig || "Gemini";
+        }
+        brandTextEl.removeAttribute("data-pw-brand-text");
+      } catch {}
+      brandTextEl = null;
+      brandTextOrig = "";
+    }
+  }
+
+  function buildAntigravityIconSvg(isLight) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "20");
+    svg.setAttribute("height", "20");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("data-pw-ag-brand-icon", "1");
+    svg.style.display = "inline-block";
+    svg.style.flexShrink = "0";
+    svg.style.verticalAlign = "middle";
+    svg.style.marginRight = "6px";
+    const c1 = isLight ? "#3B82F6" : "#60A5FA";
+    const c2 = isLight ? "#4F46E5" : "#A5B4FC";
+    const c3 = isLight ? "#151C2C" : "#F8FAFC";
+    svg.innerHTML = `<defs><linearGradient id="pw-ag-nav-g" x1="4" y1="20" x2="20" y2="3" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="${c1}"/><stop offset="55%" stop-color="${c2}"/><stop offset="100%" stop-color="${c3}"/></linearGradient></defs><path d="M5.2 19.6C7.6 13.8 10.1 6.2 12 3.8C13.9 6.2 16.4 13.8 18.8 19.6C16.2 16.9 14.1 15.6 12 15.6C9.9 15.6 7.8 16.9 5.2 19.6Z" fill="url(#pw-ag-nav-g)"/>`;
+    return svg;
+  }
+
+  function syncAntigravityBrand() {
+    if (typeof document === "undefined" || !document.body) return;
+    if (!surfaceEnabled) {
+      restoreAntigravityBrand();
+      return;
+    }
+    const isLight = getOptics().kind === "light";
+
+    // 已替换且节点仍在文档中，仅更新主题配色
+    if (brandTextEl && brandTextEl.isConnected && brandAgIconEl && brandAgIconEl.isConnected) {
+      const nextSvg = buildAntigravityIconSvg(isLight);
+      brandAgIconEl.replaceWith(nextSvg);
+      brandAgIconEl = nextSvg;
+      return;
+    }
+
+    // 查找左上角原生 "Gemini" 品牌文字（避开插件自身 Shadow/元素）
+    const candidates = document.querySelectorAll("a, span, div, h1, p");
+    let foundText = null;
+    for (const el of candidates) {
+      if (el.children.length > 0) continue;
+      if (el.closest?.("[data-plugin]")) continue;
+      const txt = (el.textContent || "").trim();
+      if (txt !== "Gemini") continue;
+      const r = el.getBoundingClientRect?.();
+      if (!r || r.width < 20 || r.height < 10 || r.top > 76 || r.left > 220) continue;
+      foundText = el;
+      break;
+    }
+
+    if (!foundText) {
+      if (!brandRetryTimer) {
+        brandRetryTimer = setTimeout(() => {
+          brandRetryTimer = null;
+          if (surfaceEnabled) syncAntigravityBrand();
+        }, 500);
+      }
+      return;
+    }
+
+    brandTextEl = foundText;
+    brandTextOrig = foundText.textContent || "Gemini";
+    foundText.setAttribute("data-pw-brand-text", "1");
+    foundText.textContent = "Antigravity";
+
+    // 查找同级或父级容器内紧邻的原生 Gemini 四角星图标并替换为反重力图标
+    let container = foundText.parentElement;
+    let origIcon = null;
+    for (let depth = 0; container && depth < 3 && !origIcon; depth++) {
+      const icons = container.querySelectorAll("svg, img, mat-icon, [class*='logo']");
+      for (const ic of icons) {
+        if (ic.getAttribute("data-pw-ag-brand-icon") === "1") continue;
+        if (ic.contains(foundText)) continue;
+        const r = ic.getBoundingClientRect?.();
+        if (!r || r.width < 10 || r.width > 48 || r.top > 76 || r.left > 140) continue;
+        origIcon = ic;
+        break;
+      }
+      if (!origIcon) container = container.parentElement;
+    }
+
+    const agSvg = buildAntigravityIconSvg(isLight);
+    if (origIcon && origIcon.parentElement) {
+      brandOrigIconEl = origIcon;
+      brandOrigIconDisplay = origIcon.style.display || "";
+      origIcon.setAttribute("data-pw-brand-orig-icon", "1");
+      origIcon.style.display = "none";
+      origIcon.parentElement.insertBefore(agSvg, origIcon);
+      brandAgIconEl = agSvg;
+    } else if (foundText.parentElement) {
+      foundText.parentElement.insertBefore(agSvg, foundText);
+      brandAgIconEl = agSvg;
+    }
+  }
+
   return {
     setSurfaceEnabled(next) {
       surfaceEnabled = Boolean(next);
       syncSurfaceStyle();
+      syncAntigravityBrand();
     },
     setEnabled(next) {
       enabled = Boolean(next);
@@ -770,6 +900,9 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
       const modeChanged = nextLayout.isHomeMode !== layout.isHomeMode;
       const pathChanged = nextLayout.chatPath && nextLayout.chatPath !== layout.chatPath;
       layout = { ...layout, ...nextLayout };
+      if (surfaceEnabled && (!brandTextEl || !brandTextEl.isConnected)) {
+        syncAntigravityBrand();
+      }
       if (enabled && wrapEl) {
         resizeCanvas();
         if ((modeChanged || pathChanged) && isAnimated()) {
@@ -787,6 +920,7 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
     },
     refreshTheme() {
       syncSurfaceStyle();
+      syncAntigravityBrand();
       if (enabled) {
         rebuildBaseMatrix();
         ensureLoopRunning();
@@ -796,6 +930,7 @@ export function createAmbientStageController({ ctx, getPreset, getMotion }) {
       enabled = false;
       surfaceEnabled = false;
       syncSurfaceStyle();
+      restoreAntigravityBrand();
       unmount();
     },
   };

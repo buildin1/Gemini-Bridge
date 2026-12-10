@@ -57,6 +57,7 @@ const HOME_LAYOUT_CSS = `
     padding-left: 0 !important;
     padding-right: 0 !important;
     z-index: 30 !important;
+    transition: left 220ms cubic-bezier(0.22, 1.18, 0.36, 1) !important;
   }
   chat-window input-container .input-area-container {
     position: relative !important;
@@ -840,10 +841,10 @@ export function createHomeWorkbenchController({ ctx, getPreset, getMotion, getHo
       const inner = document.createElement("div");
       inner.className = "pw-home-inner";
 
-      // 顶部标题：▲ 接下来做什么？
+      // 顶部标题：Antigravity 标志 + 接下来做什么？
       const greeting = document.createElement("div");
       greeting.className = "pw-home-greeting";
-      greeting.innerHTML = `<svg class="pw-home-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 3 21 19 3 19"></polygon><line x1="12" y1="3" x2="12" y2="19"></line></svg>`;
+      greeting.innerHTML = `<svg class="pw-home-logo" viewBox="0 0 24 24" fill="none" aria-hidden="true"><defs><linearGradient id="pw-home-ag-g" x1="4" y1="20" x2="20" y2="3" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#60A5FA"/><stop offset="55%" stop-color="#A5B4FC"/><stop offset="100%" stop-color="#F8FAFC"/></linearGradient></defs><path d="M5.2 19.6C7.6 13.8 10.1 6.2 12 3.8C13.9 6.2 16.4 13.8 18.8 19.6C16.2 16.9 14.1 15.6 12 15.6C9.9 15.6 7.8 16.9 5.2 19.6Z" fill="url(#pw-home-ag-g)"/></svg>`;
       greetingTextEl = document.createElement("span");
       greeting.append(greetingTextEl);
 

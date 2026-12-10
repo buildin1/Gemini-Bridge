@@ -3507,16 +3507,49 @@ function isHomePage(doc, modes) {
   return !hasVisibleChatTurn(doc);
 }
 
-function estimateMainCenterX(doc, vw) {
-  for (const sel of ["bard-sidenav", "side-navigation-v2", "mat-sidenav"]) {
-    const nav = doc.querySelector(sel);
-    if (!nav) continue;
-    const r = nav.getBoundingClientRect();
-    if (r.width >= 48 && r.width < vw * 0.45 && r.left <= 8 && r.right > 40) {
-      return (r.right + vw) / 2;
+function detectSidebarRight(doc, vw) {
+  try {
+    const vh = (typeof window !== "undefined" ? window.innerHeight : 800) || 800;
+    // 1. 优先读取主内容区真实左边界（侧栏展开/收起/迷你栏时最准确）
+    for (const sel of ["bard-sidenav-content", "chat-window", "main"]) {
+      const pane = doc.querySelector?.(sel);
+      if (!pane) continue;
+      const mr = pane.getBoundingClientRect?.();
+      if (mr && mr.width >= 320 && mr.left >= 40 && mr.left <= vw * 0.48) {
+        return Math.round(mr.left);
+      }
     }
+    // 2. 通过已挂载的置顶/归档锚点反推真实侧栏外框右边界
+    const pinHost = doc.querySelector?.('[data-gbpin="pinned"], [data-gbpin="archive"]');
+    if (pinHost) {
+      let cur = pinHost.parentElement;
+      let steps = 0;
+      while (cur && cur !== doc.body && steps < 10) {
+        steps++;
+        const r = cur.getBoundingClientRect?.();
+        if (r && r.height >= vh * 0.65 && r.left <= 24 && r.right >= 120 && r.right <= vw * 0.45) {
+          return Math.round(r.right);
+        }
+        cur = cur.parentElement;
+      }
+    }
+    // 3. 兜底遍历全部可见左侧栏容器（跳过隐藏或全宽节点）
+    const navs = doc.querySelectorAll?.('bard-sidenav, side-navigation-v2, mat-sidenav, .mat-drawer, aside, nav, [role="navigation"]') || [];
+    let best = 0;
+    for (const nav of navs) {
+      const r = nav.getBoundingClientRect?.();
+      if (!r || r.width < 48 || r.height < 200 || r.left > 24 || r.right <= 40 || r.right > vw * 0.45) continue;
+      if (r.right > best) best = Math.round(r.right);
+    }
+    return best;
+  } catch {
+    return 0;
   }
-  return vw / 2;
+}
+
+function estimateMainCenterX(doc, vw) {
+  const sidebarRight = detectSidebarRight(doc, vw);
+  return sidebarRight > 0 ? (sidebarRight + vw) / 2 : vw / 2;
 }
 
 function findChatScroller(doc) {
@@ -6821,16 +6854,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   let cachedSidebarRight = 0;
   let lastPluginLayoutKey = "";
   function scanSidebarRight() {
-    try {
-      const vw = window.innerWidth || 1280;
-      const el = document.querySelector?.("bard-sidenav, side-navigation-v2, mat-sidenav, nav");
-      if (!el) return 0;
-      const r = el.getBoundingClientRect?.();
-      if (!r || r.width < 40 || r.right <= 0 || r.right > vw * 0.45) return 0;
-      return Math.round(r.right);
-    } catch {
-      return 0;
-    }
+    return detectSidebarRight(document, window.innerWidth || 1280);
   }
   function emitPluginLayout(isHomeMode, curPath, pillRect, vw, vh, baseZ) {
     if (!pluginHost?.emitHostEvent) return;
@@ -6918,8 +6942,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         }
       }
       cachedBaseZ = computeSafeZIndex(document);
-      cachedSidebarRight = scanSidebarRight();
     }
+    cachedSidebarRight = scanSidebarRight();
 
     // 优先复用已缓存的输入胶囊节点；路由切换或节点卸载时立刻重扫
     const pillStale = !cachedFound?.pill || !cachedFound.pill.isConnected;
