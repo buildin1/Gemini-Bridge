@@ -6374,6 +6374,99 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     paddedOrigBottom = "";
   }
 
+  // 会话页统一计算输入框底部抬高：根据底部胶囊实际高度留足间距，避免 New Chat 进入对话后重叠
+  function ensureChatComposerLift(pill, pillRect, vh) {
+    const inputWrap = pill.closest("input-container") || pill.closest(".input-area-container");
+    if (!inputWrap) return pillRect;
+    const barH = Math.max(68, Math.ceil(bottomHost.getBoundingClientRect().height || 68));
+    const neededGap = Math.max(82, barH + 14);
+    const padPx = `${Math.max(84, barH + 16)}px`;
+    if (paddedContainer === inputWrap || vh - pillRect.bottom < neededGap) {
+      if (paddedContainer !== inputWrap || inputWrap.style.paddingBottom !== padPx) {
+        if (paddedContainer !== inputWrap) {
+          restorePaddedContainer();
+          paddedContainer = inputWrap;
+          paddedOrigBottom = inputWrap.style.paddingBottom || "";
+          inputWrap.setAttribute("data-gb-padded", "1");
+        }
+        inputWrap.style.paddingBottom = padPx;
+        return pill.getBoundingClientRect();
+      }
+    }
+    return pillRect;
+  }
+
+  // 修复 Gemini 原生切换会话停在中间/顶部的 bug：切入 /app/<id> 时自动滚到最新消息底部，
+  // 一旦检测到用户主动滚轮/触控/按键即刻停止，绝不抢滚动条。
+  let autoScrollTimer = null;
+  let autoScrollCancel = null;
+  function cancelAutoScroll() {
+    if (autoScrollTimer) {
+      clearInterval(autoScrollTimer);
+      autoScrollTimer = null;
+    }
+    if (autoScrollCancel) {
+      autoScrollCancel();
+      autoScrollCancel = null;
+    }
+  }
+  function scheduleAutoScrollToBottom(targetPath) {
+    cancelAutoScroll();
+    if (!targetPath || isHomeUrlPath(targetPath)) return;
+    const startedAt = Date.now();
+    let scrolledOnce = false;
+    let lastHeight = 0;
+    let stableTicks = 0;
+
+    const onUserScrollIntent = () => cancelAutoScroll();
+    const onUserKeyIntent = (ev) => {
+      if (ev.key === "PageUp" || ev.key === "Home" || ev.key === "ArrowUp") cancelAutoScroll();
+    };
+    window.addEventListener("wheel", onUserScrollIntent, { passive: true, capture: true });
+    window.addEventListener("touchstart", onUserScrollIntent, { passive: true, capture: true });
+    window.addEventListener("keydown", onUserKeyIntent, { passive: true, capture: true });
+    autoScrollCancel = () => {
+      window.removeEventListener("wheel", onUserScrollIntent, { capture: true });
+      window.removeEventListener("touchstart", onUserScrollIntent, { capture: true });
+      window.removeEventListener("keydown", onUserKeyIntent, { capture: true });
+    };
+
+    const tick = () => {
+      if (destroyed || currentChatPath() !== targetPath) {
+        cancelAutoScroll();
+        return;
+      }
+      if (Date.now() - startedAt > 2600) {
+        cancelAutoScroll();
+        return;
+      }
+      const scroller = findChatScroller(document);
+      if (!scroller) return;
+      const sh = scroller.scrollHeight;
+      const ch = scroller.clientHeight;
+      if (sh > ch + 16) {
+        const gap = sh - scroller.scrollTop - ch;
+        if (gap > 8) {
+          scroller.scrollTop = sh;
+        }
+        scrolledOnce = true;
+        if (Math.abs(sh - lastHeight) <= 4) {
+          stableTicks += 1;
+          if (stableTicks >= 5) cancelAutoScroll();
+        } else {
+          lastHeight = sh;
+          stableTicks = 0;
+        }
+      } else if (scrolledOnce) {
+        stableTicks += 1;
+        if (stableTicks >= 5) cancelAutoScroll();
+      }
+    };
+
+    requestAnimationFrame(tick);
+    autoScrollTimer = setInterval(tick, 100);
+  }
+
   function restoreChatClearance() {
     if (topPadContainer) {
       topPadContainer.style.paddingTop = topPadOrig;
@@ -6630,26 +6723,15 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       if (isVisibleRect(pillRect, 120, 24)) {
         const atBottom = pillRect.bottom >= vh * 0.78;
         if (atBottom) {
-          const inputWrap = pill.closest("input-container") || pill.closest(".input-area-container");
-          if (inputWrap && vh - pillRect.bottom < 46) {
-            if (paddedContainer !== inputWrap || inputWrap.style.paddingBottom !== "76px") {
-              if (paddedContainer !== inputWrap) {
-                restorePaddedContainer();
-                paddedContainer = inputWrap;
-                paddedOrigBottom = inputWrap.style.paddingBottom || "";
-                inputWrap.setAttribute("data-gb-padded", "1");
-              }
-              inputWrap.style.paddingBottom = "76px";
-              pillRect = pill.getBoundingClientRect();
-            }
-          }
+          pillRect = ensureChatComposerLift(pill, pillRect, vh);
         }
         const pillWidth = Math.round(Math.min(Math.max(pillRect.width, 300), vw - 24));
         const pillLeft = Math.round(Math.max(12, Math.min(pillRect.left, vw - pillWidth - 12)));
-        // 输入框未彻底落底前先直奔视口底边，绝不把屏幕中段/输入框上方误当终点；落底后精确锁在输入框下沿 +6px
+        const barH = Math.max(68, Math.ceil(bottomHost.getBoundingClientRect().height || 68));
+        // 输入框未彻底落底前先直奔视口底边，绝不把屏幕中段/输入框上方误当终点；落底后精确锁在输入框下沿 +8px
         const bottomTop = atBottom
-          ? Math.round(Math.min(pillRect.bottom + 6, vh - 72))
-          : Math.round(Math.max(60, vh - 72));
+          ? Math.round(Math.min(pillRect.bottom + 8, vh - barH - 6))
+          : Math.round(Math.max(60, vh - barH - 6));
         return {
           cx: pillLeft + pillWidth / 2,
           top: bottomTop,
@@ -6929,6 +7011,12 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       syncConnectorActiveState(false);
       renderBottom(true);
       if (state.drawerTab) renderTop();
+      // 切入已有会话时自动滚到最新消息底部（修复 Gemini 原生停在中间/顶部的 bug）
+      if (!isHomeUrlPath(curPath)) {
+        scheduleAutoScrollToBottom(curPath);
+      } else {
+        cancelAutoScroll();
+      }
     }
 
     // 低频同步主题与弹窗层 z-index（至多 1.5 秒查一次，绝不在 rAF 中反复调 getComputedStyle）
@@ -7032,19 +7120,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
       // 会话页（非首页）且输入框贴近视口底边时，给输入外框补足底部呼吸间距
       if (!isHomeMode) {
-        const inputWrap = pill.closest("input-container") || pill.closest(".input-area-container");
-        if (inputWrap && vh - pillRect.bottom < 46) {
-          if (paddedContainer !== inputWrap || inputWrap.style.paddingBottom !== "76px") {
-            if (paddedContainer !== inputWrap) {
-              restorePaddedContainer();
-              paddedContainer = inputWrap;
-              paddedOrigBottom = inputWrap.style.paddingBottom || "";
-              inputWrap.setAttribute("data-gb-padded", "1");
-            }
-            inputWrap.style.paddingBottom = "76px";
-            pillRect = pill.getBoundingClientRect();
-          }
-        }
+        pillRect = ensureChatComposerLift(pill, pillRect, vh);
       } else if (paddedContainer) {
         restorePaddedContainer();
         pillRect = pill.getBoundingClientRect();
@@ -7111,9 +7187,10 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           barWidth = pillWidth;
           barLeft = pillLeft;
           const atBottom = pillRect.bottom >= vh * 0.78;
+          const barH = Math.max(68, Math.ceil(bottomHost.getBoundingClientRect().height || 68));
           bottomTop = atBottom
-            ? Math.round(Math.min(pillRect.bottom + 6, vh - 72))
-            : Math.round(Math.max(60, vh - 72));
+            ? Math.round(Math.min(pillRect.bottom + 8, vh - barH - 6))
+            : Math.round(Math.max(60, vh - barH - 6));
         }
         applyBottomRestStyle({
           left: barLeft,
@@ -7135,6 +7212,12 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       }
       syncChatBottomClearance();
       emitPluginLayout(isHomeMode, curPath, pillRect, vw, vh, baseZ);
+      if (modeFlipped) {
+        // 首页/会话态刚切换：待首页插件同步释放固定样式后，下一帧立即复测并抬高输入框，避免底部重叠
+        requestAnimationFrame(() => {
+          if (!destroyed) reposition(true);
+        });
+      }
     } else {
       restorePaddedContainer();
       restoreChatClearance();
@@ -11268,6 +11351,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     topResizeObserver?.disconnect();
     if (trackRaf) cancelAnimationFrame(trackRaf);
     cancelShuttle();
+    cancelAutoScroll();
     restorePaddedContainer();
     restoreChatClearance();
     for (const elNode of document.querySelectorAll("[data-gb-hijacked]")) {

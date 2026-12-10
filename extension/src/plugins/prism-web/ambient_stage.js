@@ -35,6 +35,7 @@ const THEME_OPTICS = Object.freeze({
     composerHighlight: "inset 0 1px 0 rgba(255, 255, 255, 0.085), 0 18px 42px -12px rgba(0, 0, 0, 0.72)",
     cardBg: "rgba(20, 20, 27, 0.92)",
     cardBorder: "rgba(255, 255, 255, 0.075)",
+    menuBg: "rgba(18, 18, 25, 0.96)",
     horizonCore: [52, 120, 238],
     horizonMid: [112, 92, 236],
     baseGlyph: [152, 170, 206],
@@ -55,6 +56,7 @@ const THEME_OPTICS = Object.freeze({
     composerHighlight: "inset 0 1px 0 rgba(255, 248, 236, 0.08), 0 18px 40px -12px rgba(0, 0, 0, 0.68)",
     cardBg: "rgba(27, 25, 23, 0.92)",
     cardBorder: "rgba(255, 248, 236, 0.075)",
+    menuBg: "rgba(24, 22, 20, 0.96)",
     horizonCore: [204, 146, 88],
     horizonMid: [178, 118, 92],
     baseGlyph: [196, 176, 152],
@@ -75,6 +77,7 @@ const THEME_OPTICS = Object.freeze({
     composerHighlight: "inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 14px 34px -12px rgba(18, 32, 64, 0.14)",
     cardBg: "rgba(255, 255, 255, 0.93)",
     cardBorder: "rgba(26, 42, 74, 0.09)",
+    menuBg: "rgba(255, 255, 255, 0.97)",
     horizonCore: [76, 112, 236],
     horizonMid: [122, 148, 242],
     baseGlyph: [88, 108, 156],
@@ -95,6 +98,7 @@ const THEME_OPTICS = Object.freeze({
     composerHighlight: "inset 0 1px 0 rgba(255, 254, 250, 0.96), 0 14px 32px -12px rgba(48, 38, 24, 0.13)",
     cardBg: "rgba(255, 254, 250, 0.93)",
     cardBorder: "rgba(56, 46, 34, 0.09)",
+    menuBg: "rgba(255, 254, 250, 0.97)",
     horizonCore: [124, 100, 184],
     horizonMid: [164, 130, 102],
     baseGlyph: [116, 100, 138],
@@ -154,7 +158,9 @@ function buildSurfaceCss(opt) {
     chat-window,
     chat-window-content,
     main,
-    infinite-scroller,
+    chat-window-content infinite-scroller,
+    infinite-scroller.chat-history,
+    infinite-scroller[data-test-id="chat-history-container"],
     .chat-history,
     .conversation-container,
     zero-state-v2,
@@ -169,6 +175,37 @@ function buildSurfaceCss(opt) {
     top-bar-actions {
       background: transparent !important;
       background-color: transparent !important;
+    }
+    /* @ 提及 / 技能选择弹层与 Material 浮层菜单：锁定高对比曜石实体底板，防止被外层透明壳体波及变纯透明 */
+    .cdk-overlay-pane .mat-mdc-menu-panel,
+    .cdk-overlay-pane .mat-mdc-autocomplete-panel,
+    .cdk-overlay-pane .mat-mdc-select-panel,
+    .cdk-overlay-pane .mat-mdc-dialog-surface,
+    .cdk-overlay-pane [role="listbox"],
+    .cdk-overlay-pane [role="menu"],
+    .cdk-overlay-pane infinite-scroller,
+    at-mentions-menu,
+    .at-mentions-menu {
+      background-color: ${opt.menuBg} !important;
+      backdrop-filter: blur(20px) saturate(135%) !important;
+      -webkit-backdrop-filter: blur(20px) saturate(135%) !important;
+      border-color: ${opt.cardBorder} !important;
+    }
+    /* 对话页输入框抬高平滑过渡 + 新消息流丝滑入场 */
+    [data-gb-padded="1"] {
+      transition: padding-bottom 220ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+    }
+    @keyframes pwTurnEnter {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    user-query,
+    model-response {
+      animation: pwTurnEnter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      [data-gb-padded="1"] { transition: none !important; }
+      user-query, model-response { animation: none !important; }
     }
     /* 左侧边栏：纯色深空底板 + 1px 锐利分割线，杜绝字符矩阵渗入侧栏 */
     bard-sidenav,

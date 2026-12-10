@@ -116,8 +116,8 @@ const WORKBENCH_CSS = `
     font: 13px/1.45 "Google Sans", "Inter", "Noto Sans CJK SC", "PingFang SC", system-ui, sans-serif;
     color: var(--pw-ink);
     opacity: 0;
-    transform: translateY(8px) scale(0.985);
-    transition: opacity var(--pw-dur) var(--pw-spring-soft), transform var(--pw-dur) var(--pw-spring), left 240ms var(--pw-spring);
+    transform: translateY(-10px) scale(0.975);
+    transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1), transform 240ms cubic-bezier(0.22, 1, 0.36, 1), left 240ms var(--pw-spring);
   }
   .pw-home-stage[data-visible="true"] {
     opacity: 1;
@@ -982,10 +982,18 @@ export function createHomeWorkbenchController({ ctx, getPreset, getMotion, getHo
     updateLayout(nextLayout) {
       if (!nextLayout || typeof nextLayout !== "object") return;
       const enteredHome = !layout.isHomeMode && Boolean(nextLayout.isHomeMode);
+      const leftHome = Boolean(layout.isHomeMode) && !nextLayout.isHomeMode;
       layout = { ...layout, ...nextLayout };
       if (!enabled) return;
       syncVisibilityAndBounds();
-      scheduleDomSync();
+      if (leftHome) {
+        // 离开新会话页立刻同步释放首页固定布局，消除 80ms 延迟导致的底部重叠与切场卡顿
+        clearTimeout(domSyncTimer);
+        clearPageDomMarks();
+        taskAutoSwitched = false;
+      } else {
+        scheduleDomSync();
+      }
       if (enteredHome) {
         fetchData(false);
       }
