@@ -29,7 +29,9 @@ def workspace_root(value, guard, protected, *, directory=None):
     try:
         root = guard(value)
         suitable = root.is_dir() and root != Path(root.anchor) and not Path.home().is_relative_to(root)
-        if suitable and not any(p.is_relative_to(root) for p in protected):
+        # 目录可以包含 Bridge 自身的 state/安装目录：真正的文件访问仍由
+        # build_path_guard 的 blocked 列表逐路径拦截，不需要在这里整体拒绝父目录。
+        if suitable:
             return root
     except (OSError, ValueError, RuntimeError):
         pass
