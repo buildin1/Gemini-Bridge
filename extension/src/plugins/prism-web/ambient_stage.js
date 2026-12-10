@@ -178,10 +178,8 @@ function buildSurfaceCss(opt) {
       background-color: ${opt.sidebarBg} !important;
       border-right: 1px solid ${opt.sidebarBorder} !important;
     }
-    /* 输入胶囊：Smoked Obsidian 切面磨砂玻璃，高对比确保输入文字锐利清晰 */
-    input-area-v2,
-    .text-input-field,
-    .input-area-v2 {
+    /* 输入胶囊：仅作用在内层圆角 .text-input-field，避免外层 input-area-v2 出现双重直角外框 */
+    .text-input-field {
       background: ${opt.composerBg} !important;
       backdrop-filter: blur(20px) saturate(130%) !important;
       -webkit-backdrop-filter: blur(20px) saturate(130%) !important;

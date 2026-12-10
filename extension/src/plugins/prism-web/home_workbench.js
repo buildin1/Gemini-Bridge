@@ -36,29 +36,41 @@ const HOME_LAYOUT_CSS = `
     display: none !important;
   }
 
-  /* 3. 输入区容器（含 input-area-v2 与 chat-spark-toggle）贴底居中固定，与会话页位置完全统一 */
+  /* 3. 输入区容器（含 input-area-v2 与 chat-spark-toggle）压缩为自然高度并贴底居中固定 */
   chat-window input-container,
   [data-pw-home-composer="1"] {
     position: fixed !important;
-    bottom: 20px !important;
+    bottom: 24px !important;
     top: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    flex: none !important;
+    justify-content: flex-end !important;
     left: calc(var(--pw-home-left, 0px) + (100vw - var(--pw-home-left, 0px)) / 2) !important;
     right: auto !important;
     transform: translateX(-50%) !important;
     width: min(760px, calc(100vw - var(--pw-home-left, 0px) - 48px)) !important;
     max-width: 760px !important;
     margin: 0 !important;
-    padding: 0 !important;
+    padding-top: 0 !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
     z-index: 30 !important;
   }
   chat-window input-container .input-area-container {
+    height: auto !important;
+    min-height: 0 !important;
+    flex: none !important;
     width: 100% !important;
     max-width: 100% !important;
     margin: 0 !important;
     padding-top: 0 !important;
-    padding-bottom: 0 !important;
+    justify-content: flex-end !important;
   }
   chat-window input-container input-area-v2 {
+    height: auto !important;
+    min-height: 0 !important;
     width: 100% !important;
     max-width: 100% !important;
   }
@@ -86,13 +98,13 @@ const WORKBENCH_CSS = `
     top: 64px;
     left: 0;
     right: 0;
-    bottom: 172px;
+    bottom: 200px;
     z-index: 4;
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
-    padding: 12px 24px;
+    justify-content: flex-start;
+    padding: clamp(20px, 5vh, 52px) 24px 12px;
     pointer-events: none;
     font: 13px/1.45 "Google Sans", "Inter", "Noto Sans CJK SC", "PingFang SC", system-ui, sans-serif;
     color: var(--pw-ink);
