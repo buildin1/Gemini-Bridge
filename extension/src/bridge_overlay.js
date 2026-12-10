@@ -4844,9 +4844,12 @@ function isBridgeTransferCommandCard(card, bridgeOrigin) {
   const cmd = String(card.commandText || card.detailText || "").trim();
   if (!cmd || !TRANSFER_CMD_TOOL_RE.test(cmd) || TRANSFER_CMD_DANGER_RE.test(cmd)) return false;
 
-  // 剥离 User-Agent 字符串与 sed 文本替换参数中的非请求 URL，避免误判合法中转命令
+  // 剥离 User-Agent 变量赋值（UA='...' / USER_AGENT="..."）、-A/--user-agent、-H 'User-Agent: ...' 与 sed 参数中的非请求 URL，
+  // 避免把 Google-Agent 文档链接（https://developers.google.com/...）误判为外部请求目标
   const stripped = cmd
+    .replace(/(?:^|[\s;])(?:export\s+)?(?:UA|USER_AGENT)\s*=\s*(?:'[^']*'|"[^"]*")/gi, " ")
     .replace(/(?:^|\s)(?:-A|--user-agent)(?:\s+|=)(?:'[^']*'|"[^"]*")/gi, " ")
+    .replace(/(?:^|\s)(?:-H|--header)(?:\s+|=)(?:'User-Agent:[^']*'|"User-Agent:[^"]*")/gi, " ")
     .replace(/\bsed\s+(?:-[a-zA-Z]+\s+)*(?:'[^']*'|"[^"]*")/g, " ");
   const urls = stripped.match(/https?:\/\/[^\s"'`<>|;)]+/gi) || [];
   if (urls.length === 0) return false;
