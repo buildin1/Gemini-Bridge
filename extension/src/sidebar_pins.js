@@ -294,13 +294,18 @@ export function mountSidebarPins(options = {}) {
       if (rows.size >= MAX_ROWS) break;
       const path = safePath(a);
       if (!path) continue;
-      // 被"收起会话列表"逐行隐藏的行仍要识别（否则收起后置顶/归档块会被判定为无列表而隐藏）
+      const hiddenRow = a.closest("[data-gbp-hidden]");
+      // 被本脚本隐藏的置顶/归档行（data-gbp-hidden）和旧版收起行仍要识别，
+      // 否则当首批加载的会话全部处于置顶/归档状态时，下一轮 apply() 会因 isVisibleEl(a)===false
+      // 误判为“无会话行”，把置顶/归档区块瞬间隐藏（闪现后消失）。
       const inCollapsed = Boolean(a.closest("[data-gbp-collapsed-row]")) || Boolean(a.closest("[data-gbp-collapsed]"));
-      if (!inCollapsed && !isVisibleEl(a)) continue;
-      const rect = a.getBoundingClientRect();
-      // 侧栏在左侧：限制横向位置，避免把正文区链接误判成会话行
-      if (rect.left > Math.min(460, innerWidth * 0.55)) continue;
-      const row = findRow(a);
+      if (!hiddenRow && !inCollapsed && !isVisibleEl(a)) continue;
+      if (!hiddenRow) {
+        const rect = a.getBoundingClientRect();
+        // 侧栏在左侧：限制横向位置，避免把正文区链接误判成会话行
+        if (rect.left > Math.min(460, innerWidth * 0.55)) continue;
+      }
+      const row = hiddenRow || findRow(a);
       if (!row || isOurNode(row)) continue;
       if (rows.has(path)) continue;
       const title = (a.textContent || "").replace(/\s+/g, " ").trim();
