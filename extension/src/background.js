@@ -5,7 +5,10 @@ import {
   addWorkspace,
   cancelNote,
   chatTicket,
+  pickWorkspaceDirectory,
   removeWorkspace,
+  resolveFileCard,
+  revealFileCard,
   revealPath,
   decideApproval,
   enqueueNote,
@@ -15,6 +18,7 @@ import {
   saveProjectPolicy,
   setLanguage,
   setSessionMode,
+  setSessionProject,
   stopCall,
   reportUsage,
   queryUsage,
@@ -211,9 +215,15 @@ async function handleOperation(message, sender) {
   const op = message?.op;
   switch (op) {
     case "dashboard.get":
-      return getDashboard();
+      return getDashboard(message.chatPath);
     case "path.reveal":
       return revealPath(message.path, message.projectId);
+    case "fileCards.resolve":
+      return resolveFileCard(message.fileRef, message.chatPath);
+    case "fileCards.reveal":
+      return revealFileCard(message.fileRef, message.chatPath);
+    case "projects.pick":
+      return pickWorkspaceDirectory(message.initialPath ?? "");
     case "projects.add":
       return addWorkspace(message.path, message.name, message.makeDefault);
     case "projects.remove":
@@ -250,6 +260,8 @@ async function handleOperation(message, sender) {
       return pickWallpaper();
     case "wallpaper.clear":
       return clearWallpaper();
+    case "session.project":
+      return setSessionProject(message.cid, message.path, message.project);
     case "prefs.setLanguage":
       return setLanguage(message.lang);
     case "update.check":

@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 from gemini_bridge import native_host, path_reveal
 from gemini_bridge.control_store import Store
+from gemini_bridge.file_cards import FileCards
 from gemini_bridge.project_registry import Projects
 from gemini_bridge.settings import write_json
 from gemini_bridge.workspace_admin import WorkspaceAdmin
@@ -22,6 +23,12 @@ class RevealTests(unittest.IsolatedAsyncioTestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+        if os.name == "nt":
+            self.enterContext(patch.object(Path, "home", return_value=self.root / "_fake_home"))
+            self.enterContext(patch.dict(os.environ, {
+                "LOCALAPPDATA": str(self.root / "_local"),
+                "APPDATA": str(self.root / "_roaming"),
+            }))
         self.workspace = self.root / "demo"
         self.workspace.mkdir()
         self.state = self.root / "state"
@@ -36,7 +43,8 @@ class RevealTests(unittest.IsolatedAsyncioTestCase):
         projects = Projects(registry, self.root, self.state)
         store = Store(self.state / "control.sqlite3")
         store.register_catalog("fixture", config, {})
-        self.admin = WorkspaceAdmin(projects, store, "fixture", registry, write_json)
+        self.cards = FileCards(store, "fixture")
+        self.admin = WorkspaceAdmin(projects, store, "fixture", registry, write_json, file_cards=self.cards)
         await self.enterAsyncContext(self.admin.listen())
 
     async def frame(self, op, **kwargs):
@@ -73,6 +81,39 @@ class RevealTests(unittest.IsolatedAsyncioTestCase):
             self.admin.account_access = lambda: True
             self.assertTrue((await self.frame("path.reveal",path=str(self.outside)))["ok"])
             self.assertEqual((await self.frame("path.reveal",path=str(self.state)))["error"]["code"], "invalid_path")
+
+    async def test_file_cards_require_tool_reference_and_matching_chat(self):
+        chat = {"path": "/app/test-chat"}
+        sibling = self.workspace / "wrong.txt"
+        sibling.touch()
+        output = {"results": [{"ok": True, "path": str(self.file)}, {"ok": False, "path": str(sibling)}]}
+        self.cards.publish("read_project_files", output, chat)
+        (card,) = output["file_cards"]
+        self.assertEqual(card["path"], str(self.file))
+        opening, version, payload, closing = output["file_card_reply"]["block"].splitlines()
+        self.assertEqual((opening, version, closing), ("```text", "GB_FILES_V1", "```"))
+        self.assertEqual(json.loads(payload), {"files": [{"label": self.file.name, "fileRef": card["fileRef"]}]})
+
+        async def frame(op, ref=card["fileRef"], path=chat["path"]):
+            return await self.frame(op, fileRef=ref, chatPath=path)
+
+        with patch.object(native_host, "desktop_available", return_value=True), patch.object(
+                native_host, "show_target", side_effect=lambda target, **_: dict(target, revealed=True)) as show:
+            self.assertTrue((await self.frame("dashboard.get"))["data"]["capabilities"]["fileCards"])
+            self.assertEqual((await frame("fileCards.resolve"))["data"], {"path": str(self.file), "kind": "file"})
+            for ref, path in [(card["fileRef"], "/app/other"), ("gbf_" + "0" * 32, chat["path"]),
+                              (str(sibling), chat["path"])]:
+                self.assertEqual((await frame("fileCards.resolve", ref, path))["error"]["code"], "not_found")
+            show.assert_not_called()
+            self.assertTrue((await frame("fileCards.reveal"))["data"]["revealed"])
+            show.assert_called_once()
+            self.file.unlink()
+            if os.name != "nt":
+                self.file.symlink_to(sibling)
+                self.assertEqual((await frame("fileCards.reveal"))["error"]["code"], "invalid_path")
+                self.file.unlink()
+            self.assertEqual((await frame("fileCards.reveal"))["error"]["code"], "not_found")
+            show.assert_called_once()
 
     async def test_native_workspace_and_reveal_errors_follow_language_changes(self):
         cases = [
@@ -177,3 +218,44 @@ class RevealTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(failure.exception.code, "unavailable")
             self.assertEqual(com.CoInitializeEx.call_count, 4)
             self.assertEqual(com.CoUninitialize.call_count, 4)
+
+    async def test_workspace_directory_picker_protocol_and_linux_dispatch(self):
+        with patch.object(native_host, "picker_available", return_value=True), patch.object(
+                native_host, "pick_directory", return_value={"path": str(self.workspace), "cancelled": False}) as pick:
+            dash = await self.frame("dashboard.get")
+            self.assertTrue(dash["data"]["capabilities"]["workspacePick"])
+            res = await self.frame("projects.pick", initialPath=str(self.root))
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["data"], {"path": str(self.workspace), "cancelled": False})
+            pick.assert_called_once_with(str(self.root), directory=self.state)
+
+        with patch.object(native_host, "picker_available", return_value=False):
+            dash = await self.frame("dashboard.get")
+            self.assertFalse(dash["data"]["capabilities"]["workspacePick"])
+
+        with patch.object(native_host, "pick_directory", return_value={"path": None, "cancelled": True}):
+            res = await self.frame("projects.pick")
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["data"], {"path": None, "cancelled": True})
+
+        bad = await self.frame("projects.pick", extra="nope")
+        self.assertFalse(bad["ok"])
+        self.assertEqual(bad["error"]["code"], "invalid_request")
+
+        with patch.object(path_reveal.sys, "platform", "linux"), \
+                patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "KDE"}, clear=False), \
+                patch.object(path_reveal.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}" if name in ("kdialog", "zenity") else None), \
+                patch.object(path_reveal.subprocess, "run") as run_proc:
+            self.assertTrue(path_reveal.picker_available())
+            run_proc.return_value = Mock(returncode=0, stdout=str(self.workspace) + "\n")
+            picked = path_reveal.pick_directory(str(self.root))
+            self.assertEqual(picked, {"path": str(self.workspace), "cancelled": False})
+            self.assertEqual(run_proc.call_args.args[0][:3], ["/usr/bin/kdialog", "--getexistingdirectory", str(self.root)])
+
+            run_proc.return_value = Mock(returncode=1, stdout="")
+            self.assertEqual(path_reveal.pick_directory(), {"path": None, "cancelled": True})
+
+            run_proc.return_value = Mock(returncode=2, stdout="")
+            with self.assertRaises(path_reveal.RevealError) as err:
+                path_reveal.pick_directory()
+            self.assertEqual(err.exception.code, "unavailable")

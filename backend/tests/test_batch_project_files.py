@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -10,7 +11,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from gemini_bridge import project_edit
 from gemini_bridge.control_store import KEYS
 from gemini_bridge.permission_engine import Permissions, ProtectedMCP
-from gemini_bridge.permission_scope import preview
+from gemini_bridge.permission_scope import file_stamp, preview, tree_stamp
 from gemini_bridge.plugins import PluginContext
 from gemini_bridge.project_registry import Projects
 
@@ -38,6 +39,12 @@ class BatchProjectFileTests(unittest.IsolatedAsyncioTestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve()
+        if os.name == "nt":
+            self.enterContext(patch.object(Path, "home", return_value=root / "_fake_home"))
+            self.enterContext(patch.dict(os.environ, {
+                "LOCALAPPDATA": str(root / "_local"),
+                "APPDATA": str(root / "_roaming"),
+            }))
         self.checkout = root / "demo"
         self.checkout.mkdir()
         state = root / "state"
@@ -207,3 +214,306 @@ class BatchProjectFileTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.approve(write["id"]))["status"], "stale")
         self.assertEqual((self.a.read_bytes(), self.b.read_bytes()),
                          (b"old a\n", b"changed after approval was queued\n"))
+
+    async def test_patch_trailing_whitespace_fallback_and_safety(self):
+        self.policy()
+        target = self.checkout / "ws.py"
+        original = "def demo():   \n    \n    return 1\t\n"
+        target.write_bytes(original.encode("utf-8"))
+        # Tolerates trailing spaces/tabs on lines and blank lines when unique
+        res = await self.call(
+            "apply_patch",
+            path="ws.py",
+            expected_sha256=sha(original),
+            edits=[{"old_text": "def demo():\n\n    return 1", "new_text": "def demo():\n    return 2"}],
+        )
+        self.assertTrue(res["written"])
+        self.assertEqual(target.read_text(encoding="utf-8"), "def demo():\n    return 2\n")
+
+        # Ambiguous trailing-whitespace match is rejected with matching line numbers
+        dup = self.checkout / "dup.txt"
+        dup_text = "alpha   \nbeta\nalpha\t\nbeta\n"
+        dup.write_bytes(dup_text.encode("utf-8"))
+        with self.assertRaisesRegex(ToolError, r"ambiguous \(matches lines 1, 3\)"):
+            await self.call(
+                "apply_patch",
+                path="dup.txt",
+                expected_sha256=sha(dup_text),
+                edits=[{"old_text": "alpha\nbeta", "new_text": "ALPHA\nBETA"}],
+            )
+
+        # Mid-line extra spaces do NOT falsely trigger trailing-whitespace fallback
+        mid = self.checkout / "mid.txt"
+        mid_text = "foo bar\n"
+        mid.write_bytes(mid_text.encode("utf-8"))
+        with self.assertRaisesRegex(ToolError, r"old_text does not match"):
+            await self.call(
+                "apply_patch",
+                path="mid.txt",
+                expected_sha256=sha(mid_text),
+                edits=[{"old_text": "foo  ", "new_text": "baz "}],
+            )
+
+    async def test_patch_error_hints_respect_read_permission_boundary(self):
+        src = self.checkout / "code.py"
+        content = "line1 = 1\ndef compute(value):\n    return value + 1\nline4 = 4\n"
+        src.write_bytes(content.encode("utf-8"))
+        current_sha = sha(content)
+
+        # With read="allow", write="ask": stale sha256 and mismatch diagnostics are returned
+        self.policy(read="allow", write="ask")
+        with self.assertRaisesRegex(ValueError, current_sha):
+            await self.call(
+                "apply_patch",
+                path="code.py",
+                expected_sha256=sha("stale"),
+                edits=[{"old_text": "line1 = 1", "new_text": "line1 = 2"}],
+            )
+        with self.assertRaisesRegex(ValueError, r"Closest lines \(L2-L3\):"):
+            await self.call(
+                "apply_patch",
+                path="code.py",
+                expected_sha256=current_sha,
+                edits=[{"old_text": "def compute(value):\n    return value + 99", "new_text": "pass"}],
+            )
+        with self.assertRaisesRegex(ValueError, r"Found match at line\(s\) 2 instead of start_line 4"):
+            await self.call(
+                "apply_patch",
+                path="code.py",
+                expected_sha256=current_sha,
+                edits=[{"old_text": "def compute(value):", "new_text": "def compute(x):", "start_line": 4}],
+            )
+
+        # With read="ask", write="ask": preview must NOT leak current sha256 or file snippets
+        self.policy(read="ask", write="ask")
+        with self.assertRaises(ValueError) as stale_err:
+            await self.call(
+                "apply_patch",
+                path="code.py",
+                expected_sha256=sha("stale"),
+                edits=[{"old_text": "line1 = 1", "new_text": "line1 = 2"}],
+            )
+        self.assertNotIn(current_sha, str(stale_err.exception))
+
+        with self.assertRaises(ValueError) as mismatch_err:
+            await self.call(
+                "apply_patch",
+                path="code.py",
+                expected_sha256=current_sha,
+                edits=[{"old_text": "def compute(value):\n    return value + 99", "new_text": "pass"}],
+            )
+        self.assertNotIn("Closest lines", str(mismatch_err.exception))
+        self.assertNotIn("return value + 1", str(mismatch_err.exception))
+
+        with self.assertRaises(ValueError) as batch_err:
+            await self.call(
+                "patch_project_files",
+                files=[edit("code.py", "def compute(value):\n    return value + 99", "pass", expected=sha("stale"))],
+            )
+        self.assertNotIn(current_sha, str(batch_err.exception))
+
+    async def test_patch_uniform_indent_fallback_and_safety(self):
+        self.policy()
+        # Under-indented multi-line block with CRLF: matches uniquely and re-indents new_text
+        js = self.checkout / "nested.js"
+        js_orig = "function run() {\r\n    if (ok) {\r\n      step();\r\n    }\r\n}\r\n"
+        js.write_bytes(js_orig.encode("utf-8"))
+        res = await self.call(
+            "apply_patch",
+            path="nested.js",
+            expected_sha256=sha(js_orig),
+            edits=[{
+                "old_text": "  if (ok) {\n    step();\n  }",
+                "new_text": "  if (ok) {\n    step();\n    done();\n  }",
+            }],
+        )
+        self.assertTrue(res["written"])
+        self.assertEqual(
+            js.read_bytes(),
+            b"function run() {\r\n    if (ok) {\r\n      step();\r\n      done();\r\n    }\r\n}\r\n",
+        )
+
+        # Over-indented block: dedents new_text cleanly to match file indentation
+        res2 = await self.call(
+            "apply_patch",
+            path="nested.js",
+            expected_sha256=res["after_sha256"],
+            edits=[{
+                "old_text": "        step();\n        done();",
+                "new_text": "        finish();",
+            }],
+        )
+        self.assertTrue(res2["written"])
+        self.assertEqual(
+            js.read_bytes(),
+            b"function run() {\r\n    if (ok) {\r\n      finish();\r\n    }\r\n}\r\n",
+        )
+
+        # Broken relative indentation in Python MUST be rejected (prevents block corruption)
+        py = self.checkout / "indent_guard.py"
+        py_orig = "def f():\n    if a:\n        b()\n        c()\n"
+        py.write_bytes(py_orig.encode("utf-8"))
+        with self.assertRaisesRegex(ToolError, r"old_text does not match"):
+            await self.call(
+                "apply_patch",
+                path="indent_guard.py",
+                expected_sha256=sha(py_orig),
+                edits=[{"old_text": "if a:\n    b()\nc()", "new_text": "if a:\n    d()\nc()"}],
+            )
+
+        # Ambiguous indented match is rejected with line numbers, and works when disambiguated by start_line
+        amb = self.checkout / "amb_indent.py"
+        amb_orig = "def f():\n    x = 1\n    y = 2\n    if True:\n        x = 1\n        y = 2\n"
+        amb.write_bytes(amb_orig.encode("utf-8"))
+        with self.assertRaisesRegex(ToolError, r"ambiguous \(matches lines 2, 5\)"):
+            await self.call(
+                "apply_patch",
+                path="amb_indent.py",
+                expected_sha256=sha(amb_orig),
+                edits=[{"old_text": "  x = 1\n  y = 2", "new_text": "  x = 10\n  y = 20"}],
+            )
+        res3 = await self.call(
+            "apply_patch",
+            path="amb_indent.py",
+            expected_sha256=sha(amb_orig),
+            edits=[{"old_text": "  x = 1\n  y = 2", "new_text": "  x = 10\n  y = 20", "start_line": 5}],
+        )
+        self.assertTrue(res3["written"])
+        self.assertEqual(
+            amb.read_text(encoding="utf-8"),
+            "def f():\n    x = 1\n    y = 2\n    if True:\n        x = 10\n        y = 20\n",
+        )
+
+        # Incompatible mixed indentation in new_text refuses fallback cleanly
+        mix = self.checkout / "mix.py"
+        mix_orig = "    alpha()\n    beta()\n"
+        mix.write_bytes(mix_orig.encode("utf-8"))
+        with self.assertRaisesRegex(ToolError, r"old_text does not match"):
+            await self.call(
+                "apply_patch",
+                path="mix.py",
+                expected_sha256=sha(mix_orig),
+                edits=[{"old_text": "\talpha()\n\tbeta()", "new_text": "  alpha()\n\tgamma()"}],
+            )
+
+    async def test_patch_closest_lines_hint_widens_beyond_start_line_window(self):
+        self.policy(read="allow", write="ask")
+        big = self.checkout / "big.py"
+        filler = "".join(f"filler_{i} = {i}\n" for i in range(1, 70))
+        content = filler + "def target_fn(arg):\n    return arg * 2\n"
+        big.write_bytes(content.encode("utf-8"))
+        current_sha = sha(content)
+
+        # Even when start_line is >40 lines away AND old_text has a small typo, hint still finds L70-L71
+        with self.assertRaisesRegex(ValueError, r"Closest lines \(L70-L71\):"):
+            await self.call(
+                "apply_patch",
+                path="big.py",
+                expected_sha256=current_sha,
+                edits=[{
+                    "old_text": "def target_fn(arg):\n    return arg * 9",
+                    "new_text": "pass",
+                    "start_line": 5,
+                }],
+            )
+
+        # Indented match elsewhere is also reported when start_line is wrong
+        ind = self.checkout / "ind_hint.py"
+        ind_content = "top = 1\n    if ok:\n        run()\n"
+        ind.write_bytes(ind_content.encode("utf-8"))
+        with self.assertRaisesRegex(ValueError, r"Found match at line\(s\) 2 instead of start_line 1"):
+            await self.call(
+                "apply_patch",
+                path="ind_hint.py",
+                expected_sha256=sha(ind_content),
+                edits=[{
+                    "old_text": "if ok:\n    run()",
+                    "new_text": "if ok:\n    stop()",
+                    "start_line": 1,
+                }],
+            )
+
+        # Double-escaped literal \n in old_text is diagnosed without silently mutating code
+        with self.assertRaisesRegex(ValueError, r'literal "\\n" escapes.*line\(s\) 2'):
+            await self.call(
+                "apply_patch",
+                path="ind_hint.py",
+                expected_sha256=sha(ind_content),
+                edits=[{
+                    "old_text": r"    if ok:\n        run()",
+                    "new_text": "    if ok:\n        stop()",
+                }],
+            )
+
+        # With read="ask", literal \n diagnostic must NOT leak matching line numbers
+        self.policy(read="ask", write="ask")
+        with self.assertRaises(ValueError) as escaped_err:
+            await self.call(
+                "apply_patch",
+                path="ind_hint.py",
+                expected_sha256=sha(ind_content),
+                edits=[{
+                    "old_text": r"    if ok:\n        run()",
+                    "new_text": "    if ok:\n        stop()",
+                }],
+            )
+        self.assertNotIn("line(s) 2", str(escaped_err.exception))
+
+    async def test_patch_indented_replacement_mismatch_hint_and_nul_guard(self):
+        self.policy(read="allow", write="allow")
+        mixed = self.checkout / "mixed.py"
+        content = "header = 1\n    if ok:\n        run()\n"
+        mixed.write_bytes(content.encode("utf-8"))
+        # Tab-indented old_text matches spaces-indented block at line 2, while space-only new_text cannot be reindented.
+        edits = [project_edit.Edit(old_text="\tif ok:\n\t    run()", new_text="  if ok:\n      stop()")]
+        with self.assertRaisesRegex(ValueError, r"Matched block at line 2.*incompatible indentation"):
+            project_edit.make_edit(content, edits, include_hints=True)
+        with self.assertRaises(ValueError) as hidden:
+            project_edit.make_edit(content, edits, include_hints=False)
+        self.assertNotIn("line 2", str(hidden.exception))
+        self.assertNotIn("incompatible indentation", str(hidden.exception))
+
+        # patch_at rejects NUL bytes just like plan_patches
+        with self.assertRaisesRegex(ValueError, "NUL bytes"):
+            project_edit.patch_at(
+                mixed,
+                "mixed.py",
+                sha(content),
+                [project_edit.Edit(old_text="header = 1", new_text="header = \x00")],
+                False,
+            )
+        with self.assertRaisesRegex(ToolError, "NUL bytes"):
+            await self.call(
+                "apply_patch",
+                path="mixed.py",
+                expected_sha256=sha(content),
+                edits=[{"old_text": "header = 1", "new_text": "header = \x00"}],
+            )
+        self.assertEqual(mixed.read_bytes(), content.encode("utf-8"))
+
+    def test_windows_file_and_tree_stamps_exclude_ctime(self):
+        class FakeStat:
+            def __init__(self, ctime_ns):
+                self.st_dev = 1
+                self.st_ino = 2
+                self.st_mode = 0o100644
+                self.st_size = 10
+                self.st_mtime_ns = 123456
+                self.st_ctime_ns = ctime_ns
+                self.st_file_attributes = 0
+
+        target = self.checkout / "stamp.txt"
+        target.write_text("hello", encoding="utf-8")
+        with patch("gemini_bridge.permission_scope.os.name", "nt"):
+            with patch.object(Path, "stat", return_value=FakeStat(100)):
+                first_file = file_stamp(target)
+            with patch.object(Path, "stat", return_value=FakeStat(999)):
+                second_file = file_stamp(target)
+            self.assertEqual(len(first_file), 5)
+            self.assertEqual(first_file, second_file)
+
+            with patch.object(Path, "lstat", return_value=FakeStat(100)):
+                first_tree = tree_stamp(self.checkout)
+            with patch.object(Path, "lstat", return_value=FakeStat(999)):
+                second_tree = tree_stamp(self.checkout)
+            self.assertEqual(first_tree, second_tree)

@@ -12,7 +12,7 @@ from .i18n import save_ui_lang_pref, t, ui_language_payload
 from .settings import read_json, state_dir
 
 from .workspace_admin import WorkspaceError, native_add, native_remove, native_workspace_request
-from .path_reveal import RevealError, desktop_available, show_target
+from .path_reveal import RevealError, desktop_available, pick_directory, picker_available, show_target
 from .wallpaper_store import WallpaperError, clear_wallpaper, pick_wallpaper
 
 MAX_REQUEST = 8192
@@ -39,7 +39,7 @@ def health(directory):
     return None, {}
 
 
-def dashboard(directory, store, instance, service):
+def dashboard(directory, store, instance, service, chat_path=None):
     projects, registry, plugins = [], "ready", []
     capabilities = {}
     try:
@@ -47,8 +47,10 @@ def dashboard(directory, store, instance, service):
             store.catalog(instance) if store else read_json(directory / "projects.json", {"projects": {}, "default": None})
         )
         capabilities = dict(data.get("capabilities", {}), workspaceAdd=bool(data.get("workspaceEndpoint")),
+                            workspacePick=bool(data.get("workspaceEndpoint")) and picker_available(),
                             workspaceRemove=bool(data.get("workspaceEndpoint")),
-                            pathReveal=bool(data.get("revealSupported")) and desktop_available()) if store else {}
+                            pathReveal=bool(data.get("revealSupported")) and desktop_available(),
+                            fileCards=bool(data.get("fileCardsSupported")) and desktop_available()) if store else {}
         plugins = data.get("plugins", []) if store else []
         for name, p in list(data["projects"].items())[:64]:
             projects.append(
@@ -81,7 +83,7 @@ def dashboard(directory, store, instance, service):
         "capabilities": capabilities,
         "uiLanguage": ui_language_payload(directory),
         "ownerNotes": store.list_notes(10) if store else [],
-        "chatSessions": store.list_chat_sessions(instance) if store else [],
+        "chatSessions": store.list_chat_sessions(instance, chat_path=chat_path) if store else [],
         **summary,
     }
 
@@ -93,9 +95,12 @@ def dispatch(request, directory=None):
             return error("version", t("native.version", directory=directory))
         fields = {
             "dashboard.get": set(),
+            "projects.pick": set(),
             "projects.add": {"path"},
             "projects.remove": {"projectId"},
             "path.reveal": {"path"},
+            "fileCards.resolve": {"fileRef", "chatPath"},
+            "fileCards.reveal": {"fileRef", "chatPath"},
             "policy.save": {"projectId", "policy", "revision"},
             "approvals.list": set(),
             "approvals.decide": {"id", "decision"},
@@ -105,6 +110,7 @@ def dispatch(request, directory=None):
             "notes.cancel": {"id"},
             "session.ticket": {"cid", "path"},
             "session.mode": {"cid", "path", "mode"},
+            "session.project": {"cid", "path", "project"},
             "prefs.setLanguage": {"lang"},
             "usage.snapshot": {"cid"},
             "usage.query": {"cid"},
@@ -115,8 +121,12 @@ def dispatch(request, directory=None):
         op = request.get("op")
         if not isinstance(op, str) or op not in fields:
             return error("unsupported", t("native.unsupported", directory=directory))
+        if op == "dashboard.get" and "chatPath" in request:
+            fields[op].add("chatPath")
         if op == "path.reveal" and "projectId" in request:
             fields[op].add("projectId")
+        if op == "projects.pick" and "initialPath" in request:
+            fields[op].add("initialPath")
         if op == "projects.add":
             fields[op] |= set(request) & {"name", "makeDefault"}
         if op == "notes.enqueue":
@@ -137,7 +147,10 @@ def dispatch(request, directory=None):
         path = directory / "control.sqlite3"
         store = Store(path, note_instance=instance) if instance and path.is_file() else None
         if op == "dashboard.get":
-            data = dashboard(directory, store, instance, service)
+            chat_path = request.get("chatPath")
+            if "chatPath" in request and (not isinstance(chat_path, str) or not chat_path.startswith("/")):
+                return error("invalid_request", t("native.invalid_fields", directory=directory))
+            data = dashboard(directory, store, instance, service, chat_path=chat_path)
         elif op == "prefs.setLanguage":
             try:
                 save_ui_lang_pref(directory, request["lang"])
@@ -180,6 +193,14 @@ def dispatch(request, directory=None):
                 request.get("days", 182),
                 request.get("weekReset"),
             )
+        elif op == "session.project":
+            catalog = store.catalog(instance)
+            if not catalog.get("capabilities", {}).get("sessionProjects"):
+                return error("unavailable", t("native.update_helper", directory=directory))
+            data = store.set_chat_project(
+                instance, request["cid"], request["path"], request["project"],
+                projects=catalog.get("projects"),
+            )
         elif op == "notes.enqueue":
             data = {"note": store.enqueue_note(request["text"], cid=request.get("cid", "*"),
                                                mode=request.get("mode", "note"), sender=request.get("from", "owner"),
@@ -188,6 +209,13 @@ def dispatch(request, directory=None):
             if not isinstance(request["id"], str):
                 return error("invalid_request", t("native.note_id", directory=directory))
             data = {"note": store.cancel_note(request["id"])}
+        elif op in ("fileCards.resolve", "fileCards.reveal"):
+            catalog = store.catalog(instance)
+            if not catalog.get("fileCardsSupported"):
+                return error("unavailable", t("workspace.update_helper", directory=directory))
+            message = {"op": "fileCards.resolve", "fileRef": request["fileRef"], "chatPath": request["chatPath"]}
+            target = native_workspace_request(catalog, message, directory=directory)
+            data = show_target(target, directory=directory) if op == "fileCards.reveal" else target
         elif op == "path.reveal":
             catalog = store.catalog(instance)
             if not catalog.get("revealSupported"):
@@ -195,6 +223,8 @@ def dispatch(request, directory=None):
             message = {"op": op, "path": request["path"], "projectId": request.get("projectId")}
             target = native_workspace_request(catalog, message, directory=directory)
             data = show_target(target, directory=directory)
+        elif op == "projects.pick":
+            data = pick_directory(request.get("initialPath"), directory=directory)
         elif op == "projects.add":
             data = native_add(store.catalog(instance), request, directory=directory)
         elif op == "projects.remove":

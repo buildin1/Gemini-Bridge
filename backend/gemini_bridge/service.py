@@ -3,6 +3,7 @@ import asyncio
 import contextlib
 import hmac
 import logging
+import sqlite3
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -13,6 +14,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import PlainTextResponse, StreamingResponse
 
+from .file_cards import FILE_CARD_INSTRUCTIONS, FileCards
 from .workspace_admin import WorkspaceAdmin
 from .wallpaper_store import resolve_wallpaper_token
 from .settings import write_json
@@ -32,6 +34,7 @@ from .project_tree import add_search
 
 
 _WINDOWS_SCREENSHOT_INSTRUCTIONS = (
+    "Use list_windows to discover exact visible Windows window titles before calling window_screenshot. "
     "window_screenshot returns file metadata. To view the capture, pass its screenshot_path directly to read_image. "
     "Do not copy the file into the project. Do not infer image content from metadata. "
 )
@@ -58,9 +61,10 @@ def server_instructions(platform: str | None = None) -> str:
         "If a call returns `status=\"pending\"`, ask the user to confirm in the local Gemini Bridge approval card. "
         "After the user confirms, check `approval_status` with the returned request ID. "
         f"{windows_hint}"
-        "When referencing, editing, or creating local files or directories in your reply, include their full local path "
+        "Outside the Gemini web chat, when referencing, editing, or creating local files or directories, include their full local path "
         "in inline backticks (例如 `/path/to/file` 或 `D:\\path\\to\\file`) rather than `file://` links so the user can "
         "reveal them in their file manager with one click.\n\n"
+        f"{FILE_CARD_INSTRUCTIONS}\n\n"
         "仅在执行用户当前任务需要时调用本机工具。不要为了等待用户插话、维持会话或监视状态而建立长时间等待，"
         "也不要周期性轮询工具。任务完成后停止调用；用户提出新需求时再继续工作。"
         "用户插话先保存在本机，等下一次正常调用工具时随结果返回。\n\n"
@@ -173,10 +177,12 @@ def build_app(
     extensions.capabilities["command"] = True
     extensions.capabilities["sessionTickets"] = True
     extensions.capabilities["sessionModes"] = True
+    extensions.capabilities["sessionProjects"] = True
     extensions.load(plugins)
     permissions = Permissions(
         mcp, projects, auth, state / "control.sqlite3", extensions, approval_wait=approval_wait
     )
+    permissions.file_cards = FileCards(permissions.store, origin)
     if power:
         if not sys.platform.startswith("linux"):
             raise ValueError("Power control requires Linux logind.")
@@ -254,7 +260,8 @@ def build_app(
     @mcp.custom_route("/healthz", methods=["GET"])
     async def health(request):
         # The native host reads this nonce from state readable by the local owner only.
-        if request.headers.get("x-gemini-bridge-check") != nonce:
+        check = request.headers.get("x-gemini-bridge-check") or ""
+        if not hmac.compare_digest(check, nonce):
             return PlainTextResponse("ready\n", headers={"Cache-Control": "no-store"})
         return PlainTextResponse("ready\n", headers={
             "Cache-Control": "no-store", "X-Gemini-Bridge-Enforcement": "v1",
@@ -267,14 +274,15 @@ def build_app(
     permissions.attach(app)
     original_lifespan = app.router.lifespan_context
 
-    admin = WorkspaceAdmin(projects, permissions.store, origin, state / "projects.json", write_json)
+    admin = WorkspaceAdmin(projects, permissions.store, origin, state / "projects.json", write_json,
+                           file_cards=permissions.file_cards)
 
     async def cleanup():
         while True:
             for operation in (auth.purge_expired, *extensions.cleanup):
                 try:
                     await asyncio.to_thread(operation)
-                except OSError:
+                except (OSError, sqlite3.Error):
                     logging.getLogger(__name__).exception("Periodic cleanup failed")
             await asyncio.sleep(300)
 

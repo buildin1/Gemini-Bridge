@@ -47,6 +47,10 @@ def revoke_workspace_access(store, db, project_id):
         for row in rows:
             store.finish(db, row, "stale", reason)
     db.execute("DELETE FROM policies WHERE project=?", (project_id,))
+    db.execute(
+        "UPDATE chat_sessions SET project=NULL, revision=revision+1 WHERE project=?",
+        (project_id,),
+    )
 
 
 def native_add(catalog, request, *, directory=None):
@@ -77,7 +81,8 @@ def native_workspace_request(catalog, message, *, directory=None):
 
 
 class WorkspaceAdmin:
-    def __init__(self, projects, store, instance, registry, write_json, *, overlay=None, on_default=None, account_access=None):
+    def __init__(self, projects, store, instance, registry, write_json, *, overlay=None, on_default=None, account_access=None,
+                 file_cards=None):
         self.projects = projects
         self.store = store
         self.directory = Path(store.path).parent
@@ -87,6 +92,7 @@ class WorkspaceAdmin:
         self.write_json = write_json
         self.on_default = on_default
         self.account_access = account_access
+        self.file_cards = file_cards
         self.key = secrets.token_hex(32)
         self.lock = asyncio.Lock()
         self.running = False
@@ -103,7 +109,8 @@ class WorkspaceAdmin:
         async with server:
             endpoint = {"port": server.sockets[0].getsockname()[1], "key": self.key}
             with self.store.tx() as db:
-                self._update_catalog(db, workspaceEndpoint=endpoint, revealSupported=True)
+                self._update_catalog(db, workspaceEndpoint=endpoint, revealSupported=True,
+                                     fileCardsSupported=self.file_cards is not None)
             self.running = True
             try:
                 yield
@@ -112,7 +119,8 @@ class WorkspaceAdmin:
                 server.close()
                 async with self.lock:
                     with self.store.tx() as db:
-                        self._update_catalog(db, workspaceEndpoint=None, revealSupported=False)
+                        self._update_catalog(db, workspaceEndpoint=None, revealSupported=False,
+                                             fileCardsSupported=False)
 
     async def _handle(self, reader, writer):
         try:
@@ -126,6 +134,8 @@ class WorkspaceAdmin:
                 action = request.pop("op", "projects.add")
                 if action == "path.reveal":
                     fields, required_key = {"path", "projectId"}, "path"
+                elif action == "fileCards.resolve":
+                    fields, required_key = {"fileRef", "chatPath"}, "fileRef"
                 elif action == "projects.remove":
                     fields, required_key = {"projectId"}, "projectId"
                 elif action == "projects.add":
@@ -139,6 +149,8 @@ class WorkspaceAdmin:
                         raise WorkspaceError("unavailable", t("workspace.shutting_down", directory=self.directory))
                     if action == "path.reveal":
                         data = await asyncio.to_thread(self.resolve_reveal, request)
+                    elif action == "fileCards.resolve":
+                        data = await asyncio.to_thread(self.resolve_file_card, request)
                     elif action == "projects.remove":
                         data = await asyncio.to_thread(self.remove, request["projectId"])
                     else:
@@ -163,6 +175,15 @@ class WorkspaceAdmin:
         account_access = self.account_access is not None and self.account_access()
         return resolve_target(request["path"], request.get("projectId"), self.projects,
                               account_access=account_access, directory=self.directory)
+
+    def resolve_file_card(self, request):
+        path = self.file_cards.path_for(request["fileRef"], request.get("chatPath")) if self.file_cards else None
+        if path is None:
+            raise RevealError("not_found", t("reveal.not_found", directory=self.directory))
+        target = self.resolve_reveal({"path": path})
+        if target["path"] != path:
+            raise RevealError("invalid_path", t("reveal.path_changed", directory=self.directory))
+        return target
 
     def _persist_projects(self, current, entries, default, *, on_tx=None, remove_base_check=None):
         updated = dict(current, projects=entries, default=default)

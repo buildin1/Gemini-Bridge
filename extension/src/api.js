@@ -117,7 +117,24 @@ async function request(op, fields = {}) {
   return reply.data;
 }
 
-export const getDashboard = () => request("dashboard.get");
+let supportsDashboardChatPath = true;
+export async function getDashboard(options = null) {
+  const chatPath =
+    typeof options === "string"
+      ? options
+      : typeof options?.chatPath === "string"
+        ? options.chatPath
+        : "";
+  if (chatPath && supportsDashboardChatPath) {
+    try {
+      return await request("dashboard.get", { chatPath });
+    } catch (error) {
+      if (error?.code !== "invalid_request") throw error;
+      supportsDashboardChatPath = false;
+    }
+  }
+  return request("dashboard.get");
+}
 
 export const saveProjectPolicy = (projectId, policy, revision) =>
   request("policy.save", { projectId, policy, revision });
@@ -138,6 +155,15 @@ export const decideApproval = (id, decision) => request("approvals.decide", { id
 export const listActivity = (cursor = null) => request("activity.list", { cursor });
 
 export const revealPath = (path, projectId = null) => request("path.reveal", { path, projectId });
+
+export const resolveFileCard = (fileRef, chatPath) =>
+  request("fileCards.resolve", { fileRef, chatPath });
+
+export const revealFileCard = (fileRef, chatPath) =>
+  request("fileCards.reveal", { fileRef, chatPath });
+
+export const pickWorkspaceDirectory = (initialPath = "") =>
+  request("projects.pick", initialPath ? { initialPath } : {});
 
 export const addWorkspace = (path, name = "", makeDefault = false) =>
   request("projects.add", { path, name, makeDefault });
@@ -196,6 +222,9 @@ export const queryUsageTelemetry = (cid = "", path = null, days = 182, weekReset
 export const pickWallpaper = () => request("wallpaper.pick");
 
 export const clearWallpaper = () => request("wallpaper.clear");
+
+export const setSessionProject = (cid, path, project) =>
+  request("session.project", { cid, path, project });
 
 export const setLanguage = (lang) =>
   request("prefs.setLanguage", { lang: String(lang ?? "auto") });
