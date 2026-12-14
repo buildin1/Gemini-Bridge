@@ -5501,7 +5501,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   bottomRoot.addEventListener("mouseenter", onIslandMouseEnter);
   bottomRoot.addEventListener("mouseleave", onIslandMouseLeave);
 
-  const DEFAULT_REPO_URL = "https://github.com/Sword-New-New/Gemini-Bridge";
+  const DEFAULT_REPO_URL = "https://github.com/buildin1/Gemini-Bridge";
   const DEFAULT_RELEASES_URL = `${DEFAULT_REPO_URL}/releases/latest`;
   const DISMISSED_UPDATE_KEY = "gemini_bridge_dismissed_update_v1";
 
@@ -6550,7 +6550,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     };
 
     const tick = () => {
-      if (destroyed || currentChatPath() !== targetPath) {
+      if (destroyed || (location.pathname || "/") !== targetPath) {
         cancelAutoScroll();
         return;
       }
@@ -7333,7 +7333,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       if (modeFlipped) {
         // 首页/会话态刚切换：待首页插件同步释放固定样式后，下一帧立即复测并抬高输入框，避免底部重叠
         requestAnimationFrame(() => {
-          if (!destroyed) reposition(true);
+          if (!destroyed) syncAnchors(true);
         });
       }
     } else {
