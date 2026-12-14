@@ -164,7 +164,7 @@ function pickerButton() {
   ];
   for (const sel of selectors) {
     const hit = all(sel).find(
-      (e) => shown(e) && !e.closest?.("[data-plugin], bard-sidenav, side-navigation-v2, chat-spark-toggle")
+      (e) => shown(e) && !e.closest?.("[data-plugin], bard-sidenav, chat-spark-toggle")
     );
     if (hit) return hit;
   }
