@@ -2416,6 +2416,94 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 
 .gb-usage-cost { color: var(--cobalt); font-weight: 560; }
 
+/* 思考强度（Thinking Level）灵动岛快捷切换胶囊与玻璃态浮层 */
+.gb-think-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 62%, transparent);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-sec);
+  flex: none;
+  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+.gb-think-pill:hover,
+.gb-think-pill[aria-expanded="true"] {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--cobalt) 46%, var(--border-strong));
+  background: color-mix(in srgb, var(--cobalt) 10%, var(--muted));
+}
+.gb-think-pill[data-busy="true"] { opacity: .68; cursor: progress; }
+.gb-think-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--cobalt);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cobalt) 18%, transparent);
+}
+.gb-think-label { color: var(--ink-muted); font-weight: 450; }
+.gb-think-val { color: var(--ink); font-weight: 560; }
+.gb-think-pop {
+  position: fixed;
+  z-index: 2147483645;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: 999px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .28), 0 0 0 1px color-mix(in srgb, var(--cobalt) 14%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  pointer-events: auto;
+  white-space: nowrap;
+  animation: gb-think-pop-in 130ms cubic-bezier(.22, 1, .36, 1);
+}
+@keyframes gb-think-pop-in {
+  from { opacity: 0; transform: translateY(4px) scale(.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.gb-think-opt {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-sec);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.gb-think-opt:hover:not(:disabled) {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--muted) 75%, transparent);
+}
+.gb-think-opt[aria-checked="true"] {
+  color: var(--cobalt);
+  background: color-mix(in srgb, var(--cobalt) 16%, transparent);
+  border-color: color-mix(in srgb, var(--cobalt) 42%, transparent);
+  font-weight: 600;
+}
+.gb-think-opt:disabled { opacity: .4; cursor: not-allowed; }
+.gb-think-pop-hint {
+  font-size: 11px;
+  color: var(--ink-muted);
+  padding: 0 8px;
+}
+
 .gb-island-sep {
   display: none;
   width: 1px;
@@ -5347,7 +5435,7 @@ export function isExtensionContextInvalidated(err) {
   return /extension context invalidated|context invalidated/i.test(String(msg));
 }
 
-export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode = "closed", pluginHost = null }) {
+export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode = "closed", pluginHost = null, thinkingController = null }) {
   const state = {
     theme,
     dashboard: null,
@@ -5462,20 +5550,298 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     toast: null,
   };
 
-  // === Gemini 用量（只读同源接口）===
-  // 读取 Gemini「设置 → 用量限额」页自己用的那份数据：同源 GET，仅靠浏览器 cookie 鉴权，
-  // 不申请 Cookie 权限、不逆向协议、不绕过鉴权。多账号按 /u/N 前缀拼 URL，天然隔离。
-  const USAGE_QUERY_SIGNATURE = "2%2Foee4e7iJB%2BYlSRDtGuxpv36rfWVddgii370z2JvCuVM%3D";
-  const USAGE_VARIABLES =
-    "%7B%22g1Request%22%3A%7B%22entrypoints%22%3A%5B%22GEMINI_USAGE_SETTINGS_UPGRADE_BANNER%22%2C%22GEMINI_USAGE_SETTINGS_AI_CREDITS_UPSELL_CARD%22%2C%22GEMINI_USAGE_SETTINGS_UPGRADE_AND_CREDITS_BANNER%22%5D%7D%2C%22workspaceRequest%22%3A%7B%22recommendationsForSurfaceRequests%22%3A%5B%7B%22recommendationSurface%22%3A%7B%22rpOnramp%22%3A%22GEMINI_CHAT_USAGE_LIMITS_UPSELL%22%2C%22version%22%3A%221%22%7D%2C%22maxRecommendationCount%22%3A1%7D%5D%7D%7D";
+  // === Gemini 实时配额（4 级容灾通道：Oxygen GraphQL → 同源 GraphQL → batchexecute RPC jSf9Qc → /usage HTML/离屏 iframe）===
+  const USAGE_QUERY_ID = "2/r9A7h8PGYFROeibFhACp9h3mHf72UWS3JhgYaQYlPoo=";
+  const USAGE_VARIABLES_OBJ = {
+    g1Request: {
+      entrypoints: [
+        "GEMINI_USAGE_SETTINGS_UPGRADE_BANNER",
+        "GEMINI_USAGE_SETTINGS_AI_CREDITS_UPSELL_CARD",
+        "GEMINI_USAGE_SETTINGS_UPGRADE_AND_CREDITS_BANNER",
+      ],
+    },
+    workspaceRequest: {
+      recommendationsForSurfaceRequests: [
+        {
+          recommendationSurface: { rpOnramp: "GEMINI_CHAT_USAGE_LIMITS_UPSELL", version: "1" },
+          maxRecommendationCount: 1,
+        },
+      ],
+    },
+  };
+  const USAGE_RPC_ID = "jSf9Qc";
   const USAGE_TTL_MS = 60 * 1000;
+  const USAGE_TOKEN_TTL_MS = 5 * 60 * 1000;
+  const PAGE_QUOTA_CHANNEL = "gb-page-quota-v1";
+  const usageWizCache = new Map();
   let usageInFlight = null;
   let usageTimer = null;
   let usageAccountKey = /^\/u\/(\d+)/.exec(location.pathname || "")?.[1] || "0";
 
-  function usageUrl() {
-    const prefix = /^\/u\/\d+/.exec(location.pathname || "")?.[0] || "";
-    return `${prefix}/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery?query_signature=${USAGE_QUERY_SIGNATURE}&variables=${USAGE_VARIABLES}`;
+  function usagePrefix() {
+    return /^\/u\/\d+/.exec(location.pathname || "")?.[0] || "";
+  }
+
+  function requestPageQuotaBridge(op, extra = {}, timeoutMs = 9000) {
+    return new Promise((resolve, reject) => {
+      const reqId = `q_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const timer = setTimeout(() => {
+        window.removeEventListener("message", onMsg);
+        reject(new Error("page_quota_bridge_timeout"));
+      }, timeoutMs);
+      function onMsg(ev) {
+        if (ev.source !== window) return;
+        const d = ev.data;
+        if (!d || d.channel !== PAGE_QUOTA_CHANNEL || d.dir !== "res" || d.reqId !== reqId) return;
+        clearTimeout(timer);
+        window.removeEventListener("message", onMsg);
+        if (d.ok) resolve(d.data);
+        else reject(new Error(d.error || "page_quota_bridge_error"));
+      }
+      window.addEventListener("message", onMsg);
+      window.postMessage({ channel: PAGE_QUOTA_CHANNEL, dir: "req", reqId, op, ...extra }, "*");
+    });
+  }
+
+  function parseGraphqlUsageResponse(raw, source = "official-graphql") {
+    const cleaned = String(raw || "").replace(/^\uFEFF/, "").replace(/^\)\]\}'\s*/, "");
+    let payload;
+    try {
+      payload = JSON.parse(cleaned);
+    } catch {
+      throw new Error(tr("overlay.usageFetchFailed"));
+    }
+    let pools = null;
+    let tier = "";
+    let serverError = "";
+    const visit = (node, depth = 0) => {
+      if (depth > 16 || !node || typeof node !== "object") return;
+      if (typeof node.graphqlJson === "string") {
+        try { visit(JSON.parse(node.graphqlJson), depth + 1); } catch {}
+        return;
+      }
+      if (node.error && !serverError) {
+        serverError = String(node.error.message || node.error.status || "").slice(0, 180);
+      }
+      if (typeof node.subscriptionTier === "string" && !tier) {
+        tier = node.subscriptionTier;
+      }
+      if (
+        Array.isArray(node.pools) &&
+        node.pools.some((p) => p?.poolType === "GXU_FIVE_HOURLY" || p?.poolType === "GXU_WEEKLY")
+      ) {
+        pools = node.pools;
+      }
+      if (Array.isArray(node)) {
+        for (const item of node) visit(item, depth + 1);
+      } else {
+        for (const value of Object.values(node)) {
+          if (value && typeof value === "object") visit(value, depth + 1);
+        }
+      }
+    };
+    visit(payload);
+    if (!pools) throw new Error(serverError || tr("overlay.usageNoData"));
+    const byType = Object.fromEntries(pools.map((p) => [p.poolType, p]));
+    const five = byType.GXU_FIVE_HOURLY;
+    const weekly = byType.GXU_WEEKLY;
+    const fiveRatio = typeof five?.percentageUsed === "number" && Number.isFinite(five.percentageUsed) ? five.percentageUsed : null;
+    const weekRatio = typeof weekly?.percentageUsed === "number" && Number.isFinite(weekly.percentageUsed) ? weekly.percentageUsed : null;
+    if (fiveRatio == null && weekRatio == null) throw new Error(tr("overlay.usageNoData"));
+    return {
+      fiveHour: fiveRatio,
+      weekly: weekRatio,
+      tier,
+      resetsAt: {
+        fiveHour: five?.gxu?.windowRefreshesAt || null,
+        weekly: weekly?.gxu?.windowRefreshesAt || null,
+      },
+      source,
+    };
+  }
+
+  function parseBatchUsageResponse(raw, source = "batchexecute-rpc") {
+    const cleaned = String(raw || "").replace(/^\uFEFF/, "").replace(/^\)\]\}'\s*/, "");
+    let rpcPayload = null;
+    for (const rawLine of cleaned.split("\n")) {
+      const line = rawLine.trim();
+      if (!line.startsWith("[")) continue;
+      try {
+        const frame = JSON.parse(line);
+        if (!Array.isArray(frame)) continue;
+        for (const entry of frame) {
+          if (Array.isArray(entry) && entry[0] === "wrb.fr" && entry[1] === USAGE_RPC_ID) {
+            rpcPayload = JSON.parse(entry[2]);
+            break;
+          }
+        }
+        if (rpcPayload) break;
+      } catch {}
+    }
+    const rows = rpcPayload && Array.isArray(rpcPayload[1]) ? rpcPayload[1] : [];
+    const parseRow = (row) => {
+      if (!Array.isArray(row)) return null;
+      const ratio = Number(row[1]);
+      if (!Number.isFinite(ratio) || ratio < 0) return null;
+      const type = Number(row[2]) || 1;
+      const sec = Number(row[3]?.[0]?.[0]);
+      const micros = Number(row[3]?.[0]?.[1] || 0);
+      const ms = Number.isFinite(sec) ? sec * 1000 + Math.floor(micros / 1000) : null;
+      return {
+        type,
+        ratio: Math.min(1, Math.max(0, ratio)),
+        resetIso: ms ? new Date(ms).toISOString() : null,
+      };
+    };
+    let five = null;
+    let weekly = null;
+    for (const row of rows) {
+      const p = parseRow(row);
+      if (!p) continue;
+      if (p.type === 1) five = p;
+      else if (p.type === 2) weekly = p;
+    }
+    if (!five && !weekly && rows.length > 0) {
+      five = parseRow(rows[0]);
+      weekly = parseRow(rows[1]);
+    }
+    if (!five && !weekly) throw new Error(tr("overlay.usageNoData"));
+    return {
+      fiveHour: five ? five.ratio : null,
+      weekly: weekly ? weekly.ratio : null,
+      tier: "",
+      resetsAt: {
+        fiveHour: five?.resetIso || null,
+        weekly: weekly?.resetIso || null,
+      },
+      source,
+    };
+  }
+
+  function extractWizFromHtml(html) {
+    if (!html || typeof html !== "string") return null;
+    let buildLabel = "";
+    let sessionId = "";
+    let requestToken = "";
+    let locale = "";
+    const wizMatch = html.match(/window\.WIZ_global_data\s*=\s*(\{[\s\S]*?\});/);
+    if (wizMatch) {
+      try {
+        const d = JSON.parse(wizMatch[1]);
+        buildLabel = d.cfb2h || "";
+        sessionId = d.FdrFJe || "";
+        requestToken = d.SNlM0e || "";
+        locale = d.GGcqce || "";
+      } catch {}
+    }
+    if (!buildLabel) buildLabel = html.match(/"cfb2h"\s*:\s*"([^"]+)"/)?.[1] || "";
+    if (!sessionId) sessionId = html.match(/"FdrFJe"\s*:\s*"([^"]+)"/)?.[1] || "";
+    if (!requestToken) requestToken = html.match(/"SNlM0e"\s*:\s*"([^"]+)"/)?.[1] || "";
+    if (!locale) locale = html.match(/"GGcqce"\s*:\s*"([^"]+)"/)?.[1] || "";
+    return buildLabel && sessionId && requestToken
+      ? { buildLabel, sessionId, requestToken, locale: locale || document.documentElement?.lang || "zh-CN" }
+      : null;
+  }
+
+  async function fetchUsageViaOxygen() {
+    if (typeof transport.oxygenUsageFetch !== "function") {
+      throw new Error("no_oxygen_transport");
+    }
+    const spec = await requestPageQuotaBridge("oxygenSpec", {
+      queryId: USAGE_QUERY_ID,
+      variables: USAGE_VARIABLES_OBJ,
+    });
+    const res = await transport.oxygenUsageFetch(spec);
+    if (!res?.ok) throw new Error(`oxygen api ${res?.status || "error"}`);
+    return parseGraphqlUsageResponse(res.text, "official-graphql");
+  }
+
+  async function fetchUsageViaSameOriginGraphql(pfx) {
+    const endpoint = new URL(
+      `${location.origin}${pfx}/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery`
+    );
+    endpoint.searchParams.set("query_signature", USAGE_QUERY_ID);
+    endpoint.searchParams.set("variables", JSON.stringify(USAGE_VARIABLES_OBJ));
+    const res = await fetch(endpoint.href, {
+      credentials: "include",
+      headers: { accept: "application/json" },
+    });
+    if (res.status === 404) throw new Error(tr("overlay.usageSignatureExpired"));
+    if (!res.ok) throw new Error(`usage api ${res.status}`);
+    return parseGraphqlUsageResponse(await res.text(), "same-origin-graphql");
+  }
+
+  async function fetchUsageViaBatchRpc(cfg, pfx, source = "batchexecute-rpc") {
+    if (!cfg?.buildLabel || !cfg?.sessionId || !cfg?.requestToken) {
+      throw new Error("wiz_not_ready");
+    }
+    const endpoint = `${location.origin}${pfx}/_/BardChatUi/data/batchexecute`;
+    let lastErr = null;
+    for (const sp of [`${pfx}/usage`, `${pfx}/app`]) {
+      try {
+        const query = new URLSearchParams({
+          rpcids: USAGE_RPC_ID,
+          "source-path": sp,
+          bl: cfg.buildLabel,
+          "f.sid": cfg.sessionId,
+          hl: cfg.locale || "zh-CN",
+          _reqid: String(Math.floor(100000 + Math.random() * 9000000)),
+          rt: "c",
+        });
+        const body = new URLSearchParams({
+          "f.req": JSON.stringify([[[USAGE_RPC_ID, "[]", null, "generic"]]]),
+          at: cfg.requestToken,
+        });
+        const res = await fetch(`${endpoint}?${query}`, {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+            "X-Same-Domain": "1",
+          },
+          body: body.toString(),
+        });
+        if (!res.ok) throw new Error(`rpc http ${res.status}`);
+        return parseBatchUsageResponse(await res.text(), source);
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr || new Error("rpc_failed");
+  }
+
+  async function fetchUsageViaHtmlRpc(pfx, pageWiz) {
+    const cached = usageWizCache.get(pfx);
+    if (cached && Date.now() - cached.fetchedAt < USAGE_TOKEN_TTL_MS) {
+      try {
+        return await fetchUsageViaBatchRpc(cached.cfg, pfx, "html-rpc");
+      } catch {
+        usageWizCache.delete(pfx);
+      }
+    }
+    const res = await fetch(`${location.origin}${pfx}/usage?pageId=none&t=${Date.now()}`, {
+      credentials: "include",
+      headers: { Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" },
+    });
+    if (!res.ok) throw new Error(`usage html ${res.status}`);
+    const html = await res.text();
+    if (html.includes(USAGE_RPC_ID)) {
+      try {
+        return parseBatchUsageResponse(html, "html-rpc");
+      } catch {}
+    }
+    const extracted = extractWizFromHtml(html);
+    const merged = {
+      buildLabel: extracted?.buildLabel || pageWiz?.buildLabel || "",
+      sessionId: extracted?.sessionId || pageWiz?.sessionId || "",
+      requestToken: extracted?.requestToken || pageWiz?.requestToken || "",
+      locale: extracted?.locale || pageWiz?.locale || "zh-CN",
+    };
+    if (!merged.buildLabel || !merged.sessionId || !merged.requestToken) {
+      throw new Error("usage_html_no_wiz");
+    }
+    usageWizCache.set(pfx, { cfg: merged, fetchedAt: Date.now() });
+    return await fetchUsageViaBatchRpc(merged, pfx, "html-rpc");
   }
 
   async function fetchUsage({ force = false } = {}) {
@@ -5485,28 +5851,37 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       return state.usage;
     }
     usageInFlight = (async () => {
+      const pfx = usagePrefix();
+      let pageWiz = null;
       try {
-        const res = await fetch(usageUrl(), { credentials: "include", headers: { accept: "application/json" } });
-        if (res.status === 404) throw new Error(tr("overlay.usageSignatureExpired"));
-        if (!res.ok) throw new Error(`usage api ${res.status}`);
-        const text = await res.text();
-        let payload;
-        try { payload = JSON.parse(text); } catch { throw new Error(tr("overlay.usageFetchFailed")); }
-        const info = payload?.[0]?.data?.viewer?.rpcs?.getUsageInfo;
-        if (!info || !Array.isArray(info.pools)) throw new Error(tr("overlay.usageNoData"));
-        const pools = Object.fromEntries(info.pools.map((p) => [p.poolType, p]));
-        const five = pools.GXU_FIVE_HOURLY;
-        const weekly = pools.GXU_WEEKLY;
+        pageWiz = await requestPageQuotaBridge("wiz", {}, 2500);
+      } catch {}
+      let result = null;
+      let lastErr = null;
+      const channels = [
+        () => fetchUsageViaOxygen(),
+        () => fetchUsageViaSameOriginGraphql(pfx),
+        () => fetchUsageViaBatchRpc(pageWiz, pfx, "batchexecute-rpc"),
+        () => fetchUsageViaHtmlRpc(pfx, pageWiz),
+      ];
+      for (const run of channels) {
+        try {
+          result = await run();
+          if (result && (result.fiveHour != null || result.weekly != null)) break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      try {
+        if (!result) throw lastErr || new Error(tr("overlay.usageFetchFailed"));
         usageAccountKey = /^\/u\/(\d+)/.exec(location.pathname || "")?.[1] || "0";
         state.usage = {
-          fiveHour: typeof five?.percentageUsed === "number" ? five.percentageUsed : null,
-          weekly: typeof weekly?.percentageUsed === "number" ? weekly.percentageUsed : null,
-          tier: info.subscriptionTier || "",
+          fiveHour: result.fiveHour,
+          weekly: result.weekly,
+          tier: result.tier || state.usage?.tier || "",
           refreshedAt: now,
-          resetsAt: {
-            fiveHour: five?.gxu?.windowRefreshesAt || null,
-            weekly: weekly?.gxu?.windowRefreshesAt || null,
-          },
+          resetsAt: result.resetsAt || { fiveHour: null, weekly: null },
+          source: result.source || "",
           error: null,
         };
         // 把真实额度百分比推给本机后端，作为用量估算的校准锚点（按当前账号连接记账）。
@@ -5563,6 +5938,103 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       }
     }, USAGE_TTL_MS);
   }
+
+  // === 思考强度（Thinking Level）灵动岛浮层状态 ===
+  let thinkState = thinkingController?.getState?.() || null;
+  let thinkPopoverEl = null;
+  let thinkAnchorEl = null;
+  let thinkOpen = false;
+  const THINK_SHORT_MAP = {
+    off: "关",
+    auto: "自动",
+    minimal: "极低",
+    low: "低",
+    medium: "中",
+    high: "高",
+    max: "极高",
+    extended: "扩展",
+    "deep think": "深度",
+  };
+  function formatThinkShort(item) {
+    if (!item) return "思考";
+    const c = String(item.code || item.name || item.key || "").trim().toLowerCase();
+    return THINK_SHORT_MAP[c] || item.name || "思考";
+  }
+  function closeThinkPopover() {
+    thinkOpen = false;
+    if (thinkPopoverEl) {
+      thinkPopoverEl.remove();
+      thinkPopoverEl = null;
+    }
+    if (thinkAnchorEl) {
+      thinkAnchorEl.setAttribute("aria-expanded", "false");
+    }
+  }
+  function renderThinkPopover() {
+    if (!thinkOpen || !thinkAnchorEl || !thinkAnchorEl.isConnected) {
+      closeThinkPopover();
+      return;
+    }
+    if (thinkPopoverEl) thinkPopoverEl.remove();
+    const pop = el("div", { class: "gb-think-pop", role: "menu", "aria-label": "思考强度" });
+    const opts = Array.isArray(thinkState?.options) ? thinkState.options : [];
+    if (thinkState?.busy && opts.length === 0) {
+      pop.append(el("span", { class: "gb-think-pop-hint", text: "读取中…" }));
+    } else if (thinkState && !thinkState.supported) {
+      pop.append(el("span", { class: "gb-think-pop-hint", text: "当前模型无思考强度选项" }));
+    } else if (opts.length === 0) {
+      pop.append(el("span", { class: "gb-think-pop-hint", text: "正在同步档位…" }));
+    } else {
+      for (const opt of opts) {
+        const b = el("button", {
+          type: "button",
+          class: "gb-think-opt",
+          role: "menuitemradio",
+          "aria-checked": String(Boolean(opt.checked)),
+          disabled: !opt.enabled || Boolean(thinkState?.busy),
+          title: opt.description || opt.name,
+          text: formatThinkShort(opt),
+        });
+        b.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          closeThinkPopover();
+          thinkingController?.selectLevel?.(opt);
+        });
+        pop.append(b);
+      }
+    }
+    bottomRoot.append(pop);
+    thinkPopoverEl = pop;
+    const rect = thinkAnchorEl.getBoundingClientRect();
+    const popRect = pop.getBoundingClientRect();
+    const placeBelow = rect.top < 80;
+    const left = Math.min(
+      Math.max(8, rect.left + rect.width / 2 - popRect.width / 2),
+      Math.max(8, window.innerWidth - popRect.width - 8)
+    );
+    const top = placeBelow ? rect.bottom + 8 : Math.max(8, rect.top - popRect.height - 8);
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  }
+  const onThinkOutside = (ev) => {
+    if (!thinkOpen) return;
+    const path = ev.composedPath ? ev.composedPath() : [];
+    if (thinkPopoverEl && path.includes(thinkPopoverEl)) return;
+    if (thinkAnchorEl && path.includes(thinkAnchorEl)) return;
+    closeThinkPopover();
+  };
+  const onThinkKeydown = (ev) => {
+    if (thinkOpen && ev.key === "Escape") closeThinkPopover();
+  };
+  document.addEventListener("mousedown", onThinkOutside, true);
+  document.addEventListener("keydown", onThinkKeydown, true);
+  const unsubThinking = thinkingController?.subscribe?.((next) => {
+    thinkState = next;
+    if (!destroyed) {
+      renderBottom(true);
+      if (thinkOpen) renderThinkPopover();
+    }
+  });
 
   // 当前 Google 账号的稳定标识。Gemini 用 /u/0、/u/1、/u/2 区分多账号；
   // 未登录/默认账号没有 /u/ 段时归一为 u0，保证同一账号跨会话得到同一个 key。
@@ -11080,6 +11552,50 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       }
       midExtras.push(usagePill);
     }
+    // 思考强度（Thinking Level）灵动岛快捷切换胶囊：适配原生浮岛玻璃态风格
+    if (thinkingController && thinkState?.available && thinkState?.supported) {
+      const thinkVal = formatThinkShort(thinkState.current);
+      const thinkPill = el(
+        "span",
+        {
+          class: "gb-think-pill",
+          role: "button",
+          tabindex: "0",
+          "aria-expanded": String(thinkOpen),
+          "data-busy": thinkState.busy ? "true" : null,
+          title: thinkState.error
+            ? `思考强度：${thinkState.error}`
+            : `思考强度：${thinkState.current?.name || thinkVal}（点击静默切换）`,
+        },
+        [
+          el("span", { class: "gb-think-dot", "aria-hidden": "true" }),
+          el("span", { class: "gb-think-label", text: "思考" }),
+          el("span", { class: "gb-think-val", text: thinkVal }),
+        ]
+      );
+      thinkAnchorEl = thinkPill;
+      const toggleThinkPop = (ev) => {
+        ev.stopPropagation();
+        if (thinkOpen) {
+          closeThinkPopover();
+          return;
+        }
+        thinkOpen = true;
+        thinkPill.setAttribute("aria-expanded", "true");
+        renderThinkPopover();
+        if (!thinkState?.options?.length && !thinkState?.busy) {
+          thinkingController.scanOptions?.();
+        }
+      };
+      thinkPill.addEventListener("click", toggleThinkPop);
+      thinkPill.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          toggleThinkPop(ev);
+        }
+      });
+      midExtras.push(thinkPill);
+    }
     if (mcpSignal.active && mcpSignal.label) {
       const livePill = el(
         "span",
@@ -12695,6 +13211,11 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     clearInterval(countdownTimer);
     clearInterval(usageTimer);
     usageTimer = null;
+    closeThinkPopover();
+    document.removeEventListener("mousedown", onThinkOutside, true);
+    document.removeEventListener("keydown", onThinkKeydown, true);
+    unsubThinking?.();
+    thinkingController?.destroy?.();
     const pendingResolve = queuedRefreshResolve;
     queuedRefresh = null;
     queuedRefreshPromise = null;

@@ -256,6 +256,29 @@ async function handleOperation(message, sender) {
       return queryUsage(message.cid, message.path, message.weekReset);
     case "usage.telemetry":
       return queryUsageTelemetry(message.cid ?? "", message.path ?? null, message.days ?? 182, message.weekReset ?? null);
+    case "usage.oxygenFetch": {
+      const ALLOWED_URL =
+        "https://oxygen.pa.clients6.google.com/$rpc/gdm.geminiapp.hydrofoil.omakase.OmakaseGateway/ExecuteGraphqlHttp";
+      const spec = message.spec && typeof message.spec === "object" ? message.spec : null;
+      if (!spec || spec.url !== ALLOWED_URL) {
+        throw Object.assign(new Error("仅允许请求官方 Gemini Oxygen 用量接口"), { code: "forbidden_url" });
+      }
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 15000);
+      try {
+        const res = await fetch(ALLOWED_URL, {
+          method: "POST",
+          credentials: "include",
+          headers: spec.headers && typeof spec.headers === "object" ? spec.headers : {},
+          body: typeof spec.body === "string" ? spec.body : "",
+          signal: ac.signal,
+        });
+        const text = await res.text();
+        return { ok: res.ok, status: res.status, text };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
     case "wallpaper.pick":
       return pickWallpaper();
     case "wallpaper.clear":

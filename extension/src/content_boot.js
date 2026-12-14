@@ -152,6 +152,7 @@
     queryUsage: (cid, path, weekReset) => sendOp("usage.query", { cid, path, weekReset }),
     queryUsageTelemetry: (cid = "", path = null, days = 182, weekReset = null) =>
       sendOp("usage.telemetry", { cid, path, days, weekReset }),
+    oxygenUsageFetch: (spec) => sendOp("usage.oxygenFetch", { spec }),
     pickWallpaper: () => sendOp("wallpaper.pick"),
     clearWallpaper: () => sendOp("wallpaper.clear"),
     setSessionProject: (cid, path, project) => sendOp("session.project", { cid, path, project }),
@@ -232,11 +233,34 @@
     console.warn("[Gemini Bridge] 侧栏置顶/归档加载失败：", err);
   }
 
+  // 注入页面主世界配额辅助脚本（只读 WIZ 参数与 Oxygen 鉴权头）
+  try {
+    if (!document.getElementById("gb-page-quota-bridge-script")) {
+      const s = document.createElement("script");
+      s.id = "gb-page-quota-bridge-script";
+      s.src = ext.runtime.getURL("page_quota_bridge.js");
+      (document.head || document.documentElement).append(s);
+    }
+  } catch (err) {
+    console.warn("[Gemini Bridge] 注入配额辅助脚本失败：", err);
+  }
+
+  // 思考强度（Thinking Level）静默切换与会话级记忆控制器
+  let thinkingController = null;
+  try {
+    const thinkMod = await (globalThis.browser?.runtime?.getURL
+      ? import(browser.runtime.getURL("thinking_level.js"))
+      : import(chrome.runtime.getURL("thinking_level.js")));
+    thinkingController = thinkMod.createThinkingLevelController?.() || null;
+  } catch (err) {
+    console.warn("[Gemini Bridge] 思考强度控制器加载失败：", err);
+  }
+
   try {
     const mod = await (globalThis.browser?.runtime?.getURL
       ? import(browser.runtime.getURL("bridge_overlay.js"))
       : import(chrome.runtime.getURL("bridge_overlay.js")));
-    overlayApi = mod.mountGeminiBridgeOverlay({ transport, pluginHost });
+    overlayApi = mod.mountGeminiBridgeOverlay({ transport, pluginHost, thinkingController });
   } catch (err) {
     console.error("[Gemini Bridge] 挂载页内控制台失败：", err);
   }
