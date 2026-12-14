@@ -2453,7 +2453,7 @@ button:disabled { cursor: not-allowed; opacity: 0.42; }
 .gb-think-label { color: var(--ink-muted); font-weight: 450; }
 .gb-think-val { color: var(--ink); font-weight: 560; }
 .gb-think-pop {
-  position: fixed;
+  position: absolute;
   z-index: 2147483645;
   display: inline-flex;
   align-items: center;
@@ -6005,28 +6005,37 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     }
     bottomRoot.append(pop);
     thinkPopoverEl = pop;
+    pop.addEventListener("mousedown", (ev) => {
+      lastThinkInternalEv = ev;
+    });
+    const hostRect = bottomHost.getBoundingClientRect();
     const rect = thinkAnchorEl.getBoundingClientRect();
     const popRect = pop.getBoundingClientRect();
     const placeBelow = rect.top < 80;
-    const left = Math.min(
+    const viewLeft = Math.min(
       Math.max(8, rect.left + rect.width / 2 - popRect.width / 2),
       Math.max(8, window.innerWidth - popRect.width - 8)
     );
-    const top = placeBelow ? rect.bottom + 8 : Math.max(8, rect.top - popRect.height - 8);
-    pop.style.left = `${Math.round(left)}px`;
-    pop.style.top = `${Math.round(top)}px`;
+    const viewTop = placeBelow ? rect.bottom + 8 : Math.max(8, rect.top - popRect.height - 8);
+    pop.style.left = `${Math.round(viewLeft - hostRect.left)}px`;
+    pop.style.top = `${Math.round(viewTop - hostRect.top)}px`;
   }
+  let lastThinkInternalEv = null;
   const onThinkOutside = (ev) => {
     if (!thinkOpen) return;
+    if (ev === lastThinkInternalEv) return;
+    if (document.documentElement.hasAttribute("data-gb-think-stealth")) return;
     const path = ev.composedPath ? ev.composedPath() : [];
     if (thinkPopoverEl && path.includes(thinkPopoverEl)) return;
     if (thinkAnchorEl && path.includes(thinkAnchorEl)) return;
     closeThinkPopover();
   };
   const onThinkKeydown = (ev) => {
-    if (thinkOpen && ev.key === "Escape") closeThinkPopover();
+    if (!thinkOpen || ev.key !== "Escape") return;
+    if (!ev.isTrusted || document.documentElement.hasAttribute("data-gb-think-stealth")) return;
+    closeThinkPopover();
   };
-  document.addEventListener("mousedown", onThinkOutside, true);
+  document.addEventListener("mousedown", onThinkOutside, false);
   document.addEventListener("keydown", onThinkKeydown, true);
   const unsubThinking = thinkingController?.subscribe?.((next) => {
     thinkState = next;
@@ -11708,6 +11717,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
           thinkingController.scanOptions?.();
         }
       };
+      thinkPill.addEventListener("mousedown", (ev) => {
+        lastThinkInternalEv = ev;
+      });
       thinkPill.addEventListener("click", toggleThinkPop);
       thinkPill.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter" || ev.key === " ") {
@@ -12102,6 +12114,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     );
 
     bottomRoot.replaceChildren(shell, particleLayer);
+    if (thinkOpen) renderThinkPopover();
     publishSessionTaskSignals();
     if (!skipSync && islandMode && !shuttleState.active) {
       syncAnchors(false);
@@ -13219,7 +13232,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     clearInterval(usageTimer);
     usageTimer = null;
     closeThinkPopover();
-    document.removeEventListener("mousedown", onThinkOutside, true);
+    document.removeEventListener("mousedown", onThinkOutside, false);
     document.removeEventListener("keydown", onThinkKeydown, true);
     unsubThinking?.();
     thinkingController?.destroy?.();
