@@ -5956,9 +5956,9 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     "deep think": "深度",
   };
   function formatThinkShort(item) {
-    if (!item) return "思考";
+    if (!item) return "";
     const c = String(item.code || item.name || item.key || "").trim().toLowerCase();
-    return THINK_SHORT_MAP[c] || item.name || "思考";
+    return THINK_SHORT_MAP[c] || item.name || "";
   }
   function closeThinkPopover() {
     thinkOpen = false;
@@ -11552,50 +11552,6 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       }
       midExtras.push(usagePill);
     }
-    // 思考强度（Thinking Level）灵动岛快捷切换胶囊：适配原生浮岛玻璃态风格
-    if (thinkingController && thinkState?.available && thinkState?.supported) {
-      const thinkVal = formatThinkShort(thinkState.current);
-      const thinkPill = el(
-        "span",
-        {
-          class: "gb-think-pill",
-          role: "button",
-          tabindex: "0",
-          "aria-expanded": String(thinkOpen),
-          "data-busy": thinkState.busy ? "true" : null,
-          title: thinkState.error
-            ? `思考强度：${thinkState.error}`
-            : `思考强度：${thinkState.current?.name || thinkVal}（点击静默切换）`,
-        },
-        [
-          el("span", { class: "gb-think-dot", "aria-hidden": "true" }),
-          el("span", { class: "gb-think-label", text: "思考" }),
-          el("span", { class: "gb-think-val", text: thinkVal }),
-        ]
-      );
-      thinkAnchorEl = thinkPill;
-      const toggleThinkPop = (ev) => {
-        ev.stopPropagation();
-        if (thinkOpen) {
-          closeThinkPopover();
-          return;
-        }
-        thinkOpen = true;
-        thinkPill.setAttribute("aria-expanded", "true");
-        renderThinkPopover();
-        if (!thinkState?.options?.length && !thinkState?.busy) {
-          thinkingController.scanOptions?.();
-        }
-      };
-      thinkPill.addEventListener("click", toggleThinkPop);
-      thinkPill.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter" || ev.key === " ") {
-          ev.preventDefault();
-          toggleThinkPop(ev);
-        }
-      });
-      midExtras.push(thinkPill);
-    }
     if (mcpSignal.active && mcpSignal.label) {
       const livePill = el(
         "span",
@@ -11710,6 +11666,57 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     }
 
     const right = el("div", { class: "gb-bar-right" });
+    // 思考强度（Thinking Level）灵动岛快捷切换胶囊：靠右侧对齐模型选择器下方，不挤占左侧用量区
+    if (thinkingController && thinkState?.available) {
+      const thinkVal = formatThinkShort(thinkState.current);
+      const unsupported = thinkState.supported === false;
+      const pillChildren = [
+        el("span", { class: "gb-think-dot", "aria-hidden": "true" }),
+        el("span", { class: "gb-think-label", text: "思考" }),
+      ];
+      if (thinkVal) {
+        pillChildren.push(el("span", { class: "gb-think-val", text: thinkVal }));
+      }
+      const thinkPill = el(
+        "span",
+        {
+          class: "gb-think-pill",
+          role: "button",
+          tabindex: "0",
+          "aria-expanded": String(thinkOpen),
+          "data-busy": thinkState.busy ? "true" : null,
+          style: unsupported ? "opacity:.55;" : null,
+          title: unsupported
+            ? "当前模型无思考强度选项（点击重新检测）"
+            : thinkState.error
+              ? `思考强度：${thinkState.error}`
+              : `思考强度：${thinkState.current?.name || thinkVal || "点击检测并切换"}`,
+        },
+        pillChildren
+      );
+      thinkAnchorEl = thinkPill;
+      const toggleThinkPop = (ev) => {
+        ev.stopPropagation();
+        if (thinkOpen) {
+          closeThinkPopover();
+          return;
+        }
+        thinkOpen = true;
+        thinkPill.setAttribute("aria-expanded", "true");
+        renderThinkPopover();
+        if ((!thinkState?.options?.length || unsupported) && !thinkState?.busy) {
+          thinkingController.scanOptions?.();
+        }
+      };
+      thinkPill.addEventListener("click", toggleThinkPop);
+      thinkPill.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          toggleThinkPop(ev);
+        }
+      });
+      right.append(thinkPill);
+    }
     if (svcState === "ready" && !needsPair) {
       const isActivated = isConnectorActiveNow();
       const targetConnName = effectiveConnectorName();

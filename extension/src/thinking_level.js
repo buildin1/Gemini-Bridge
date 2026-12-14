@@ -152,19 +152,51 @@ function matchesLevel(item, target) {
 }
 
 function pickerButton() {
-  return (
-    all(
-      'button[data-test-id="bard-mode-menu-button"],button[aria-label*="模式选择器"],button[aria-label*="mode picker" i],button[aria-label*="model picker" i]'
-    ).find(shown) || null
-  );
+  const selectors = [
+    'button[data-test-id="bard-mode-menu-button"]',
+    'input-area-v2 bard-mode-switcher button',
+    'input-area-v2 [data-test-id*="mode-switcher"] button',
+    'input-area-v2 button.input-area-switch',
+    'bard-mode-switcher button',
+    'button[aria-label*="模式选择器"]',
+    'button[aria-label*="mode picker" i]',
+    'button[aria-label*="model picker" i]',
+  ];
+  for (const sel of selectors) {
+    const hit = all(sel).find(
+      (e) => shown(e) && !e.closest?.("[data-plugin], bard-sidenav, side-navigation-v2, chat-spark-toggle")
+    );
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function openMenuContainers() {
+  const found = [];
+  const seen = new Set();
+  const selectors = [
+    '[data-test-id="gem-mode-menu"]',
+    '.cdk-overlay-pane [role="menu"]',
+    '.cdk-overlay-pane .mat-mdc-menu-panel',
+    '.cdk-overlay-pane [role="listbox"]',
+  ];
+  for (const sel of selectors) {
+    for (const el of all(sel)) {
+      if (!seen.has(el) && shown(el)) {
+        seen.add(el);
+        found.push(el);
+      }
+    }
+  }
+  return found;
 }
 
 function rootMenu() {
-  return all('[data-test-id="gem-mode-menu"]').find(shown) || null;
+  return openMenuContainers()[0] || null;
 }
 
 function optionLabel(e) {
-  const primary = $(".label", e);
+  const primary = $(".label, .mdc-list-item__primary-text, .mat-mdc-menu-item-text", e);
   if (primary) return txt(primary);
   return txt(e)
     .replace(/^(已选中|Selected|check)\s*/i, "")
@@ -172,31 +204,58 @@ function optionLabel(e) {
 }
 
 function thinkTrigger() {
-  const menu = rootMenu();
-  if (!menu) return null;
-  const direct = menu.querySelector(
-    '[value="thinking_level"], [data-test-id*="thinking_level"], [data-test-id*="thinking-level"]'
-  );
-  if (direct) return direct;
-  return (
-    all('[aria-controls], [aria-haspopup], [role="menuitem"]', menu).find((e) => {
-      if (!shown(e)) return false;
-      const meta = `${txt(e)} ${e.getAttribute("aria-label") || ""} ${e.getAttribute("value") || ""} ${e.getAttribute("data-test-id") || ""}`;
-      return /(思考等级|思考深度|思考强度|推理等级|thinking[_\s-]*(level|effort|budget)|reasoning[_\s-]*effort)/i.test(
-        meta
-      );
-    }) || null
-  );
+  const menus = openMenuContainers();
+  if (menus.length === 0) return null;
+  for (const menu of menus) {
+    const direct = menu.querySelector(
+      '[value="thinking_level"], [data-test-id*="thinking_level"], [data-test-id*="thinking-level"]'
+    );
+    if (direct) return direct;
+  }
+  for (const menu of menus) {
+    const hit = all('[aria-controls], [aria-haspopup], [role="menuitem"], button.mat-mdc-menu-item', menu).find(
+      (e) => {
+        if (!shown(e)) return false;
+        const meta = `${txt(e)} ${e.getAttribute("aria-label") || ""} ${e.getAttribute("value") || ""} ${e.getAttribute("data-test-id") || ""}`;
+        return /(思考等级|思考深度|思考强度|推理等级|thinking[_\s-]*(level|effort|budget)|reasoning[_\s-]*effort)/i.test(
+          meta
+        );
+      }
+    );
+    if (hit) return hit;
+  }
+  return null;
 }
 
 function thinkingOptionEls() {
   const trigger = thinkTrigger();
-  if (!trigger) return [];
-  const linked = document.getElementById(trigger.getAttribute("aria-controls") || "");
-  const scope = linked && shown(linked) ? linked : trigger;
-  const radios = all('[role="menuitemradio"]', scope).filter((e) => shown(e) && e !== trigger);
-  if (radios.length) return radios;
-  return all('[role="option"]', scope).filter((e) => shown(e) && e !== trigger);
+  const menus = openMenuContainers();
+  if (trigger) {
+    const linked = document.getElementById(trigger.getAttribute("aria-controls") || "");
+    const scopes = [];
+    if (linked && shown(linked)) scopes.push(linked);
+    // Angular CDK mat-menu 子菜单会挂在第二个 .cdk-overlay-pane 里
+    for (const m of menus) {
+      if (!m.contains(trigger)) scopes.push(m);
+    }
+    scopes.push(trigger);
+    for (const scope of scopes) {
+      const radios = all('[role="menuitemradio"]', scope).filter((e) => shown(e) && e !== trigger);
+      if (radios.length) return radios;
+      const opts = all('[role="option"], button.mat-mdc-menu-item', scope).filter(
+        (e) => shown(e) && e !== trigger && Object.prototype.hasOwnProperty.call(LEVEL_CODE_MAP, optionLabel(e).toLowerCase())
+      );
+      if (opts.length) return opts;
+    }
+  }
+  // 兜底：部分版本直接把思考档位 radio 渲染在主菜单内
+  for (const m of menus) {
+    const directRadios = all('[role="menuitemradio"], [role="option"]', m).filter(
+      (e) => shown(e) && Object.prototype.hasOwnProperty.call(LEVEL_CODE_MAP, optionLabel(e).toLowerCase())
+    );
+    if (directRadios.length >= 2) return directRadios;
+  }
+  return [];
 }
 
 function extractThinkingMeta(options) {
@@ -284,7 +343,7 @@ function ensureStealthStyle() {
     html[${STEALTH_ATTR}] [data-test-id="gem-mode-menu"] [role="menu"],
     html[${STEALTH_ATTR}] gem-popover:has([data-test-id="gem-mode-menu"]),
     html[${STEALTH_ATTR}] [popover]:has([data-test-id="gem-mode-menu"]),
-    html[${STEALTH_ATTR}] .cdk-overlay-container .mat-mdc-menu-panel {
+    html[${STEALTH_ATTR}] .cdk-overlay-container {
       opacity: 0 !important;
       pointer-events: none !important;
       transition: none !important;
@@ -482,7 +541,7 @@ export function createThinkingLevelController() {
         ownsMenu = true;
         await activateEl(btn, rootMenu);
       }
-      const trigger = await until(thinkTrigger, 1200);
+      const trigger = await until(() => thinkTrigger() || (thinkingOptionEls().length > 0 ? true : null), 1200);
       if (!trigger) {
         state.supported = false;
         state.options = [];
@@ -490,7 +549,8 @@ export function createThinkingLevelController() {
         return getState();
       }
       state.supported = true;
-      if (!thinkingOptionEls().length) {
+      if (trigger !== true && !thinkingOptionEls().length) {
+        trigger.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
         await activateEl(trigger, () => thinkingOptionEls().length > 0);
       }
       const rawEls = thinkingOptionEls();
@@ -544,18 +604,28 @@ export function createThinkingLevelController() {
       }
     } finally {
       if ((ownsMenu || targetObj) && rootMenu()) {
-        const menu = rootMenu();
-        menu.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key: "Escape",
-            code: "Escape",
-            keyCode: 27,
-            which: 27,
-            bubbles: true,
-            composed: true,
-          })
-        );
-        for (let i = 0; i < 10 && rootMenu(); i++) await sleep(20);
+        const backdrop = document.querySelector(".cdk-overlay-backdrop.cdk-overlay-backdrop-showing");
+        if (backdrop) {
+          backdrop.click();
+          for (let i = 0; i < 8 && rootMenu(); i++) await sleep(20);
+        }
+        if (rootMenu()) {
+          const menu = rootMenu();
+          menu.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "Escape",
+              code: "Escape",
+              keyCode: 27,
+              which: 27,
+              bubbles: true,
+              composed: true,
+            })
+          );
+          document.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true })
+          );
+          for (let i = 0; i < 10 && rootMenu(); i++) await sleep(20);
+        }
         if (rootMenu()) {
           btn.click();
           for (let i = 0; i < 10 && rootMenu(); i++) await sleep(20);
