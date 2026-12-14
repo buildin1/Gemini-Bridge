@@ -1,199 +1,212 @@
 # Gemini Bridge
 
-**English** | [简体中文](README.zh-CN.md)
+让 Gemini 网页与官方 Gemini 桌面客户端在你的 **Linux 或 Windows** 电脑上读项目、改文件和运行命令。你可以在对话中查看改动、批准一次，或停止正在运行的本机命令。
 
-Connect Gemini Web and the official Gemini Desktop client to your **Linux or Windows** machine so Gemini can read projects, edit files, inspect Git repos, and run local commands—while you review diffs, approve one action at a time, or stop running commands right from the conversation.
+> 本仓库（`buildin1/Gemini-Bridge`）基于上游 [Sword-New-New/Gemini-Bridge](https://github.com/Sword-New-New/Gemini-Bridge) 持续维护与增强，扩展内置的更新检测与发布链路均已指向本仓库。
 
-Zero port-forwarding and zero VPS required: works out of the box with a free **Cloudflare Quick Tunnel**, or bring your own reverse proxy / Tailscale Funnel / Cloudflare Named Tunnel via `serve`.
+## 本分支更新内容
 
-## Paste to Your Local Agent to Install
+相比上游原版，本分支新增并持续迭代了以下特性：
 
-> Please install the latest official release of https://github.com/Sword-New-New/Gemini-Bridge. Check Releases first, confirm my OS and daily browser, and follow the matching instructions to install both the browser extension and local service. Let me pick a test folder and guide me through pairing with Gemini. Set read permissions to allow and write permissions to ask for the test project. Finally, verify with a new file: confirm it does not exist before approval, and can be read back with the expected content only after I click "Allow once". I will handle login and authorization confirmations myself.
+- **仓库归属与发布链路**：扩展内的版本更新检测切换为 `buildin1/Gemini-Bridge`，并配套自动化构建发布工作流与上游同步工具。
+- **Shadow DOM 前端插件宿主与内置插件**：
+  - 新增隔离的 Shadow DOM 插件宿主（`plugin_host.js`），支持按需启停、无残留还原；
+  - **`prism-web`**：光学主题、环境舞台与点击波纹、Antigravity 风格首页工作台、可逆品牌标识、侧栏缩放动态居中、遥测面板与本机壁纸；
+  - **`zh-cn-pack`**：简体中文界面汉化插件，严格排除聊天正文区，关闭后可完全恢复原界面。
+- **灵动岛重构与用量遥测账本**：
+  - 灵动岛拆分为主控制条与独立计量副岛，支持工具调用胶囊分组、流光范围限定主栏，以及新对话界面自适应隐藏计量副岛；
+  - 新增等效 Token 用量账本与配额校准，灵动岛内联展示当前会话与账号的 Token 消耗、折算美元成本及上周配额汇总。
+- **侧栏与会话体验增强**：
+  - 原生侧栏新增置顶与归档分区、可折叠会话列表、计数徽章，以及运行中/未读会话状态标记；
+  - 会话级模型记忆与无闪烁自动还原（按账号隔离，避免切换会话时模型串扰）；
+  - 跨会话切换或缺失时发送消息自动注入连接器与会话票据（ticket）；
+  - 后台标签页轻量轮询检测与自动放行 Bridge 权限确认卡，并修复传输命令检查中的 Shell 变量 URL 误判。
+- **多账号隔离与后端基础设施**：
+  - 按 Google 账号隔离所选 MCP 连接；同源兄弟 Gemini 连接间自动复用会话票据、统一回执绑定与用量汇总；
+  - 允许登记包含 Bridge 内部文件的目录作为工作区；
+  - `gemini-bridge serve` 支持通过 `GEMINI_BRIDGE_BIND` 配置监听地址，便于对接外部反向代理。
 
-Supports **Linux and Windows**. Optional headless web preview is available on both platforms, and Godot playtesting/recording is verified on Linux. Web screenshots are saved locally alongside console/network diagnostics; if Gemini Web occasionally fails to read an MCP image block directly, attach the saved screenshot file to the chat.
+## 复制给本机 Agent 安装
 
-## Key Features
+> 请帮我安装 https://github.com/buildin1/Gemini-Bridge 的最新正式版。先看 Releases，确认我的操作系统和日常浏览器，再按对应版本的说明安装扩展和本机助手。让我选择一个测试目录，带我完成 Gemini 配对。把测试项目的读取设为允许、写入设为每次询问。最后用一个新文件验证：批准前文件不存在，点「允许一次」后才能读回预期内容。登录和授权确认由我自己完成。
 
-- **Native-Feeling Gemini Web UI**: Injects an isolated Shadow DOM control island and compact approval cards that match Gemini's light and dark themes without breaking page layout. Docks centered at the top on new chats and smoothly settles beneath the prompt box once a conversation starts.
-- **Local-First Security Boundary**:
-  - All permission changes and approval decisions run **strictly over browser Native Messaging**—no public control port is ever exposed.
-  - Approval cards support **Allow once / Allow all / Deny** with collapsible file diffs. Optional `--approval-wait` (`0–45` seconds) lets quick local approvals return the tool result in the same MCP round-trip.
-  - **Controlled Command Execution (`run_command` / `command_status` / `stop_command`)**: Prompts by default with highlighted command and working directory. A split approval button switches between **Allow similar (e.g., `npm`)** and **Allow all commands** (auto-disabled for compound or high-risk commands), with background handoff, log tailing, and full child-process tree termination.
-  - High-risk actions (file deletion, Git push, Linux power control) are gated separately with live visual status indicators.
-- **Guardrailed Permission Controls**:
-  - Opens to a clean summary (**Ask** / **Auto-allow** plus an independent *Auto-skip web consent* toggle synced across tabs), while granular per-action three-state toggles live inside a collapsed *More Settings* drawer (with one-click revocation of approved command prefixes).
-  - Custom exceptions (e.g., auto-allow delete or a specific command prefix) are surfaced directly in the summary so you always know your current risk posture.
-  - *Auto-skip web consent* is **off by default** (scoped strictly to your local Bridge connection) and requires explicit confirmation before enabling.
-- **Single-Codebase MV3 Extension**: Zero-dependency build outputs packages for both **Firefox** (Mozilla AMO signed `.xpi` on Releases) and **Chrome / Edge / Brave** with minimal permissions (`https://gemini.google.com/*`, `nativeMessaging`, and local `storage`). **Zero telemetry, zero data collection.**
-- **Modular Plugin Architecture**: The core stays lean with no browser-engine or game-engine dependencies. Install optional plugins like `plugins/web` (local headless Chromium screenshots & console/network diagnostics) or `plugins/godot` as needed—permission switches appear automatically in *More Settings*.
-- **Standalone Desktop Companion (Windows)**: Run `gemini-bridge app` for a native window and system tray that shares the local control plane in-process (no extra HTTP control port). Start/stop `tunnel` or `serve`, configure a Cloudflare Named Tunnel, or enable 256-bit secret-URL mode for direct pairing with the official Windows Gemini desktop client without external browser OAuth redirects.
+支持 **Linux 和 Windows**。网页预览可选安装，Godot 试玩与录制在 Linux 上验证。网页截图可保存并返回诊断信息；实测中 Gemini 网页有时无法识别 MCP 返回的图片内容，此时可以把保存的图片直接附到对话。
+
+## 核心特性
+
+- **原生融入 Gemini 网页界面**：通过隔离的 Shadow DOM 提供轻盈灵动岛控制台与紧凑审批卡片，风格贴合 Gemini 深/浅色界面，不破坏网页原布局；首页/新对话自动停泊于页面顶部居中，进入对话后通过实时弹簧物理平滑落至输入框下方，不遮挡会话流与系统菜单。
+- **逐次可控的本机安全边界**：
+  - 所有权限策略变更与审批决定均**仅经由浏览器本机原生通信（Native Messaging）**执行，绝不暴露公网控制端口；
+  - 审批卡片支持 **允许一次 / 允许全部 / 拒绝** 三直点决策，改动 Diff 默认收起、按需展开；支持可选 `--approval-wait` 短时等待（`0–45` 秒），手动点允许后当次即可直出结果；
+  - **内置可控命令行执行（`run_command` / `command_status` / `stop_command`）**：默认逐条弹窗审批，高亮显示命令与目录，中间分裂放行按钮可一键切换 **「允许同类（如 `npm`）」↔「允许所有命令」**（复合或高危命令自动禁用同类放行），支持超时转后台、日志追踪与中断清理整棵子进程树；
+  - 高危操作（删除文件、Git 推送、电源控制）独立管控，待确认审批卡与 MCP 工具执行期间均带钴蓝（高危珊瑚红）旋转流光光晕实时反馈。
+- **防误触的简洁权限模式**：
+  - 每次打开权限设置默认仅显示摘要（**审批** / **自动放行（完全放开）** + 独立的「自动跳过网页权限确认」开关，跨标签页自动同步），细粒度三态控制收纳在默认折叠的「更多设置」中（已放行的同类命令前缀支持一键撤销）；
+  - 若高危操作、命令行、预设任务或插件存在自定义例外，摘要区会显式标出（如 `自定义 · 删除自动放行`、`自定义 · npm 命令自动放行`），避免误判当前风险状态；
+  - 「自动跳过网页权限确认」**默认关闭**（仅作用于当前本机连接，不影响其他云端应用；开启「完全放开」时会联动开启）。手动开启该开关或「完全放开」均需阅读风险提示并勾选确认。
+- **一码双端浏览器扩展**：同一份前端源码零依赖构建出 **Firefox** 与 **Chrome / Edge / Brave** 双端 MV3 扩展包（附备用侧栏），权限最小化（仅限 `https://gemini.google.com/*`、`nativeMessaging` 与扩展私有 `storage`），**零遥测、零数据收集**。
+- **插件化架构（通用核心 + 可选扩展）**：未安装领域插件时核心保持极简通用；安装如 `plugins/web`（本机无头 Chromium 网页截图与报错诊断）或 `plugins/godot` 等可选插件后，后端自动上报插件权限分组，前端「更多设置」动态呈现对应开关。
+- **独立桌面审批伴侣（支持官方桌面客户端）**：可选运行 `gemini-bridge app` 启动原生窗口与系统托盘（通过同进程桥接复用本机控制面、不额外暴露 HTTP 控制端口），支持界面内静默启停 `tunnel` / `serve`、Cloudflare Named Tunnel 固定域名、以及可选的 256 位私密网址直连模式（免外部浏览器 OAuth 跳转，兼容官方 Windows Gemini 桌面客户端直接绑定）。
 
 ---
 
-## Repository Layout
+## 仓库结构
 
 ```text
 .
-├── extension/          # Cross-browser MV3 extension source & zero-dependency builder
-│   ├── src/            # Extension source & standalone UI preview (preview.html)
+├── extension/          # 一码双端浏览器扩展源码与零依赖构建器
+│   ├── src/            # 扩展源码、本地交互预览页（preview.html）与内置前端插件（plugins/）
 │   ├── manifest.firefox.json
 │   ├── manifest.chromium.json
-│   └── build.mjs       # Builds dist/firefox/, dist/chromium/, and release ZIPs
-├── backend/            # Local MCP server, approval engine, command runner, CLI & Native Host
+│   └── build.mjs       # 构建 dist/firefox/、dist/chromium/ 及 zip 发布包
+├── backend/            # 通用本机 MCP 服务、权限审批引擎、命令行运行器、CLI 与跨浏览器 Native Host
 ├── plugins/
-│   ├── web/            # Optional plugin: loopback web preview, interaction, screenshots & diagnostics
-│   └── godot/          # Optional plugin: Godot playtesting, recording & runtime inspection
-├── scripts/            # Linux / Windows install scripts & unified verification (check.py)
+│   ├── web/            # 可选插件包：本机回环 Web 预览、交互、截图与报错诊断（按需安装）
+│   └── godot/          # 可选插件包：Godot 试玩、录屏与运行时诊断（按需安装）
+├── scripts/            # Linux / Windows 安装脚本与统一验证脚本（check.py）
 ├── skills/
 │   └── gemini-bridge-local-code/
-│       └── SKILL.md    # Optional lightweight skill template for reliable local-code MCP routing
+│       └── SKILL.md    # 可选轻量 Skill 模板：帮助助手在新会话里更稳定触发本机代码 MCP
 └── docs/
-    └── PROTOCOL.md     # Native Messaging v1 & plugin extension contract
+    └── PROTOCOL.md     # 前后端 Native Messaging v1 与插件扩展契约
 ```
 
 ---
 
-## Manual Installation
+## 手动安装
 
-### 0. Get the Local Service
+### 0. 获取本机助手
 
-Requires **Python 3.11+**. Download the matching source archive and browser extension asset from [Releases](https://github.com/Sword-New-New/Gemini-Bridge/releases), extract it, and enter the directory containing `scripts/`. For development, clone the repo:
+需要 Python 3.11 或更新版本。在 [Releases](https://github.com/buildin1/Gemini-Bridge/releases) 下载同一版本的源码包和浏览器附件，解压源码包后进入含有 `scripts` 的目录。参与开发也可克隆仓库：
 
 ```bash
-git clone https://github.com/Sword-New-New/Gemini-Bridge.git
+git clone https://github.com/buildin1/Gemini-Bridge.git
 cd Gemini-Bridge
 ```
 
-### 1. Install the Browser Extension
+### 1. 安装浏览器扩展
 
-For Chromium-based browsers, extract `gemini-bridge-chromium.zip` from Releases into a permanent folder and load it below. Node.js is only required when building from source:
+Chromium 用户把发布页的 `gemini-bridge-chromium.zip` 解压到固定目录，按下面的步骤加载它。用源码自行构建时才需要 Node.js：
 
 ```bash
 node extension/build.mjs
 ```
 
-Build outputs are written to `dist/`:
+构建产物会生成在 `dist/` 目录：
 
-- **Chrome / Edge / Brave**:
-  1. Open `chrome://extensions` (or `edge://extensions`) and enable **Developer mode**.
-  2. Click **Load unpacked** and select the extracted folder (or `dist/chromium/` when building from source).
-  3. Copy the **Extension ID** shown on the card for the next step.
-- **Firefox**:
-  - Daily use: Download the Mozilla-signed `.xpi` from Releases and drag it into Firefox to install.
-  - Development: Run `web-ext run --source-dir dist/firefox --start-url https://gemini.google.com/app`.
+- **Chrome / Edge / Brave**：
+  1. 打开 `chrome://extensions`（或 `edge://extensions`），开启右上角「开发者模式」；
+  2. 点击「加载已解压的扩展程序」，选择刚解压的目录（自行构建时选 `dist/chromium/`）；
+  3. 记下扩展卡片上的 **扩展 ID**，下一步注册本机通信时会用到。
+- **Firefox**：
+  - 日常安装：直接下载发布页的 Mozilla 签名开源版 `.xpi`，拖入 Firefox 并确认添加；普通扩展 ZIP 供构建和验证使用。
+  - 开发体验：运行 `web-ext run --source-dir dist/firefox --start-url https://gemini.google.com/app`。
 
-### 2. Install the Local Service & Register Native Messaging
+### 2. 安装本机服务并注册浏览器
 
-On **Windows**, run in a regular (non-elevated) user PowerShell so Edge or Firefox reads the same user profile. Omit `-ChromeId` for Firefox; append `-Web` for local web screenshot support:
+Windows 请在日常登录的普通用户 PowerShell 中执行，确保 Edge 或 Firefox 能读取同一用户的配置。Firefox 可省略 `-ChromeId`，需要网页截图时追加 `-Web`。
 
 ```powershell
-pwsh -ExecutionPolicy Bypass -File .\scripts\install.ps1 -ChromeId <EXTENSION_ID>
+pwsh -ExecutionPolicy Bypass -File .\scripts\install.ps1 -ChromeId <扩展ID>
 
-# For the official Windows Gemini desktop client (no browser extension required),
-# install the standalone desktop companion and create a desktop shortcut:
+# 若配合官方 Windows Gemini 桌面客户端使用（无需浏览器扩展），推荐通过脚本（或 editable 方式 `pip install -e ./backend[desktop]`）安装独立桌面审批伴侣并创建桌面快捷方式：
 pwsh -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Desktop -Shortcut
 ```
 
-Open a new terminal after installation. On **Linux**:
+安装结束后新开一个终端。Linux 使用以下命令：
 
 ```bash
-# Firefox (or base installation)
+# Firefox（或通用安装）
 bash scripts/install.sh
 
-# Chrome / Edge / Brave (pass one or more --chrome-id flags):
-bash scripts/install.sh --chrome-id <EXTENSION_ID>
+# 若使用 Chrome / Edge / Brave，传入扩展详情页显示的扩展 ID（可重复传入多个）：
+bash scripts/install.sh --chrome-id <你的扩展ID>
 
-# Optional: install local headless web preview & screenshot plugin
+# 如需顺带安装可选的本机 Web 预览与截图插件，追加 --web：
 bash scripts/install.sh --web
 
-# Optional: install Godot engine plugin (combinable with --web)
+# 如需顺带安装可选的 Godot 游戏引擎插件，追加 --godot（可与 --web 组合使用）：
 bash scripts/install.sh --godot
 ```
 
-### 3. Register a Project & Connect to Gemini
+### 3. 添加项目并接入 Gemini 网页
 
 ```bash
-# Register a local project directory (optionally pass --tasks-file for preset tasks)
+# 登记允许 Gemini 访问的项目目录（可选 --tasks-file 配置预设任务）
 gemini-bridge add /path/to/your-project
 
-# Start the local MCP service + free Cloudflare Quick Tunnel (requires cloudflared)
+# 一键同时启动本机服务与免费 Cloudflare HTTPS 隧道（需本机安装 cloudflared）
 gemini-bridge tunnel
 ```
 
-On Windows, register projects with e.g. `gemini-bridge add "D:\MyProject"`. Quick Tunnel URLs change on restart and require reconnecting in Gemini.
+Windows 登记项目时可用 `gemini-bridge add "D:\我的项目"`。临时隧道重启后地址可能变化，需要在 Gemini 重新连接。
 
-Paste the printed `/mcp` HTTPS URL into Gemini's Custom Connected App (MCP) settings. On first pairing, run `gemini-bridge approve <PAIRING_CODE>` in your terminal to authorize locally, then refresh Gemini—the control island turns green when connected.
+将终端打印的 `/mcp` HTTPS 地址填入 Gemini 网页端的 MCP 连接配置，首次配对时按提示在终端执行一次 `gemini-bridge approve <配对码>` 完成本机确认；刷新 Gemini 页面后浮岛控制条自动亮绿灯即可使用。
 
-> **Bring your own gateway**: Prefer your own HTTPS reverse proxy, Tailscale Funnel, or loopback-only setup? Use `gemini-bridge serve --origin https://your-domain.example`. For a fixed Cloudflare domain, pass `--tunnel-token <TOKEN> --origin https://your-domain.example` to `tunnel` or `app` (prefer setting `GEMINI_BRIDGE_TUNNEL_TOKEN` via environment variable).
-> For the official Windows desktop client, launch `gemini-bridge app` (or the desktop shortcut) to manage `tunnel`/`serve`, optionally enable *Secret-URL mode* (no browser OAuth redirect), and copy the MCP URL with one click. Never sync your local state directory to cloud drives. See [backend/README.md](backend/README.md) for full CLI and test documentation.
+> 如你有自己的 HTTPS 反向代理或仅需纯回环监听，可改用 `gemini-bridge serve --origin https://your-domain.example`（需要自定义监听地址时可设置 `GEMINI_BRIDGE_BIND`）；如需固定公网域名，可在 `tunnel` / `app` 传入 `--tunnel-token <TOKEN> --origin https://your-domain.example`。
+> 使用官方桌面客户端时，可直接运行 `gemini-bridge app`（或双击桌面快捷方式）打开独立审批伴侣（目前主要面向 Windows，Linux 仍推荐浏览器扩展），在界面内静默启停 `tunnel` / `serve`、按需勾选「兼容客户端授权（私密网址，免浏览器跳转）」并一键复制 MCP 网址完成绑定。请注意不要将本机状态目录同步到网盘，Named Tunnel 令牌建议优先通过 `GEMINI_BRIDGE_TUNNEL_TOKEN` 环境变量传入；更多命令行与回归测试说明详见 [backend/README.md](backend/README.md)。
 
-### 4. Activate & Verify in a New Chat
+### 4. 在新对话中一键激活与验证
 
-To save context, Gemini Web does not automatically attach custom MCP connectors to new chats:
+Gemini 网页端为了节省上下文，新开对话时默认不会自动挂载第三方自定义 MCP。装好并连上后，直接按下面两步即可开始用：
 
-1. **Click "Activate" on the control island** (or type `@` in the prompt box and select your local connection). The extension mounts the official MCP chip while preserving any text you already typed.
-2. **Send a quick check**: Ask Gemini to inspect your default local project status, then test a write action to confirm the local approval card pops up as expected.
+1. **点击灵动岛的「激活工具」按钮**（或在输入框输入 `@` 选中你配对的本机连接）：扩展会自动在当前输入框开头挂载官方 MCP 绑定芯片（若已输入文字会自动保留，不重复插入）。如果配对时起了自定义名字，扩展会在 `@` 菜单中自动识别或弹出一次选择并记住，也可随时在「设置 → 更多设置」中修改。
+2. **发一句验证指令**：例如「查一下当前默认本机项目目录的状态」，确认能正常读取文件，再试一次写文件确认审批卡片正常弹出。
 
-> **Tool Guidance & Optional Skill**: The MCP server includes built-in bilingual tool instructions that steer Gemini to inspect, patch, and verify local projects safely. For even more consistent workflows, see the optional skill template in [skills/gemini-bridge-local-code/SKILL.md](skills/gemini-bridge-local-code/SKILL.md).
+> **工具说明与可选规范**：MCP 服务端已内置中英文工具说明，会话挂载工具后会引导模型优先操作本机项目目录并按顺序使用只读探查、补丁编辑与审批查询；如果你还希望固定模型的代码协作习惯，可按需参考可选规范模板 [skills/gemini-bridge-local-code/SKILL.md](skills/gemini-bridge-local-code/SKILL.md)（用于规范调用顺序，不替代新会话的激活挂载）。
 
 ---
 
-## Standalone Frontend Preview (No Backend Required)
+## 本地无后端预览（开发与设计验收）
 
-Preview all extension UI states (generic core, Godot plugin, first-run onboarding, high-risk approval cards, save conflicts) directly in any browser:
+无需安装本机服务即可在普通浏览器中体验全部界面状态（含无插件通用核心、已装 Godot 插件、首次未安装引导、高危审批、保存冲突等场景）：
 
 ```bash
 python3 -m http.server 18765 --bind 127.0.0.1 --directory extension/src
-# Open http://127.0.0.1:18765/preview.html
+# 浏览器打开 http://127.0.0.1:18765/preview.html
 ```
 
 ---
 
-## Windows Window Screenshots
+## Windows 窗口截图
 
-On an interactive Windows desktop, `window_screenshot` captures a single unique, visible, non-minimized top-level window by exact title in an isolated subprocess (8s timeout with one retry). Captures reuse the selected project's `read` permission, protect against window swaps via `window_identity`, and return a `screenshot_path` plus a 15-minute connection-scoped download ticket that can be passed directly to `read_image` without copying files into your project. Some protected or hardware-accelerated windows may not render.
+在 Windows 交互式桌面上，`window_screenshot` 按完整标题选择一个可见、未最小化的窗口。同名窗口需先消除歧义。截图遵循所选项目的读取权限。需要审批时，通过 `approval_status` 获取结果。工具返回截图路径和 15 分钟内可用的一次性下载链接。将返回的 `screenshot_path` 直接传给 `read_image` 即可读取截图缓存，读取仍受原项目权限限制。某些应用或受保护内容可能无法正常渲染。
 
-## Optional Plugins (Web Preview / Godot)
+## 可选插件（Web 预览 / Godot 扩展）
 
-The core ships without browser-engine or game-engine dependencies. Enable plugins on demand:
+核心不包含任何浏览器引擎或游戏引擎依赖，可按需通过安装脚本组合启用：
 
-- **Web Preview & Screenshots (`plugins/web`)**: Install with `--web` to enable `web_screenshot`, `web_open`, `web_interact`, and `web_close`. Runs a sandboxed headless Chromium restricted strictly to same-origin local loopback URLs (blocking cross-port, external, and `file://` navigation), returning crisp WebP screenshots plus console, page, and network errors. See [plugins/web/README.md](plugins/web/README.md).
-- **Godot Playtesting & Inspection (`plugins/godot`)**: Install with `--godot` to launch isolated Godot sessions, send bounded input sequences, capture screenshots/clips, and inspect runtime state. See [plugins/godot/README.md](plugins/godot/README.md).
+- **Web 预览与截图（`plugins/web`）**：运行 `bash scripts/install.sh --web`，提供 `web_screenshot` / `web_open` / `web_interact` / `web_close`。底层使用独立沙盒无头 Chromium，严格限定同源本机回环地址（拦截跨端口、外网与 `file://` 跳转），一次返回高清 WebP 截图与 Console/页面/网络报错；详见 [plugins/web/README.md](plugins/web/README.md)。
+- **Godot 试玩与诊断（`plugins/godot`）**：运行 `bash scripts/install.sh --godot`，支持在隔离窗口中试玩、截屏、录动图与只读场景诊断；详见 [plugins/godot/README.md](plugins/godot/README.md)。
 
-After installing a plugin and restarting `gemini-bridge`, its three-state permission switch appears automatically under *More Settings*.
+安装并重启 `gemini-bridge serve` / `tunnel` 后，权限设置的「更多设置」中会自动出现对应插件的三态开关。
 
 ---
 
-## Compliance & Disclaimer
+## 合规边界与免责声明
 
-- **Independent Open-Source Project**: Gemini Bridge is an independent community project not affiliated with, sponsored by, or endorsed by Google LLC. All product names and trademarks belong to their respective owners.
-- **Standard Official Protocol**: Tool calls use Google's official Custom Connected Apps (remote MCP) protocol. Gemini Bridge **does not reverse-engineer private web APIs, bypass paywalls or authentication, or automate unattended bulk requests**. The in-page island is strictly a local control and approval UI; activation is user-initiated and never sends messages on your behalf.
-- **Platform Policy Boundaries**:
-  - Gemini Bridge does not bundle autonomous agent-to-agent dispatch adapters, aligning with Google's [Connected Apps Policy](https://developers.google.com/connected-apps/connected-apps-policy).
-  - *Auto-skip web consent* is **off by default** (linked when enabling *Auto-allow*), scoped only to your local Bridge connection, while all local writes, deletes, and commands remain governed by Bridge's local permission engine.
-  - We recommend setting your connector to **Always allow** via Gemini's *More → Customize* menu first. Automatically skipping platform consent prompts may violate Google's [Connected Apps Policy](https://developers.google.com/connected-apps/connected-apps-policy) or [Gemini Guidelines](https://support.google.com/gemini/answer/18481641) and could result in service restrictions—enabling it is your informed choice and responsibility.
-- **Local Security & Responsibility**:
-  - `run_command` executes under your OS user account and, when permitted, can access local resources outside registered projects. Always work under Git version control and use per-session *Read-only* or *Ask* restrictions as needed.
-  - Protect your local state directory, pairing credentials, secret URLs, and Named Tunnel tokens—never sync them to public cloud storage or commit them to Git.
-  - Provided "AS IS" under the [MIT License](LICENSE). The authors are not liable for data loss, system changes, or third-party account restrictions resulting from use or misconfiguration.
+- **独立开源项目**：Gemini Bridge 是独立的社区开源工具，与 Google LLC 无隶属、赞助或官方背书关系。文中提及的产品名称与商标均归各自权利人所有。
+- **基于官方标准协议**：本项目的工具调用链路基于 Google 官方支持的 Custom Connected Apps（标准远程 MCP 协议），**不逆向网页私有接口、不绕过付费墙或账号鉴权、不提供无人值守批量请求能力**。页内灵动岛仅作为本地辅助控制台与审批界面，激活挂载由用户主动点击且不会代发消息。
+- **平台政策收口**：
+  - 本项目不内置第三方自主 Agent 跨代理派单适配器，遵循 Google [Connected Apps 政策](https://developers.google.com/connected-apps/connected-apps-policy) 关于 Agent-to-agent integrations 的边界要求。
+  - 扩展内置的「自动跳过网页权限确认」**默认关闭**（开启「完全放开」时会联动开启），仅针对当前本机连接的确认卡（含运行命令/脚本确认卡），其他云端应用仍保留网页确认，且本机写入、删除与命令执行仍受 Bridge 权限系统约束。
+  - 建议优先在 Gemini「更多 → 自定义」中将自己注册的工具设为「始终允许（Always allow）」，可显著降低确认卡片的弹出概率。自动跳过平台确认可能违反 Google 的 [Connected Apps 政策](https://developers.google.com/connected-apps/connected-apps-policy) 或 [Gemini 使用准则](https://support.google.com/gemini/answer/18481641) 并导致服务使用受限，是否开启由用户知情自选并自行承担相关风险。
+- **本机安全与使用责任**：
+  - 本机命令执行（`run_command`）运行在当前操作系统账号权限下，一旦放开可能访问已登记项目外的本机资源；建议始终在 Git 版本控制下使用，并按需开启「仅只读」或「每次询问」会话收紧模式。
+  - 请妥善保管本机状态目录、配对凭据、私密直连网址与 Named Tunnel 令牌，切勿同步至公开网盘或提交到代码仓库。
+  - 本软件基于 [MIT License](LICENSE) 按“现状（AS IS）”开源提供，作者不对因使用或误配置本项目导致的数据损失、系统变更或第三方平台账号限制承担责任。
 
-## Protocol & License
+## 协议与安全
 
-- Native Messaging v1 and plugin contracts: [docs/PROTOCOL.md](docs/PROTOCOL.md).
-- License: [MIT License](LICENSE).
+- 前后端 Native Messaging v1 协议与插件扩展点详见 [docs/PROTOCOL.md](docs/PROTOCOL.md)。
+- 开源协议：[MIT License](LICENSE)。
 
-## Contributing & Verification
+## 协作开发
 
-From the repository root (with backend Python dependencies and Node.js installed), run:
+在仓库根目录、已安装后端依赖的 Python 环境中运行 `python scripts/check.py`（需要 Node.js）。它依次跑后端单测、前端回归、双端扩展构建，并校验两个 ZIP；任一步失败即退出。
 
-```bash
-python scripts/check.py
-```
+上游核心由多模型协同开发与交叉复测完成：
 
-This runs all backend unit tests, frontend regression tests, dual extension builds, and ZIP verification in one pass.
-
-Built with multi-model collaborative development and cross-verification:
-
-- **Gemini 4 Neon**: Cross-browser extension, in-page control island & approval UX, documentation
-- **GPT 6.2 Sol**: Local MCP backend, permission & approval engine, cross-browser Native Host, optional plugins
-- **GPT 6.2 Astra**: Security boundary auditing, architecture review, and independent end-to-end regression testing
+- **Gemini 4 Neon**：双端浏览器扩展、页内灵动岛与审批交互设计、文档编写
+- **GPT 6.2 Sol**：本机 MCP 后端、权限审批引擎、跨浏览器 Native Host 与可选插件
+- **GPT 6.2 Astra**：安全边界审计、架构评审与独立端到端回归测试
