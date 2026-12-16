@@ -96,10 +96,16 @@
     };
   }
 
+  let builtReleaseVersion = "";
+  try {
+    const metaMod = await import(ext.runtime.getURL("build_meta.js"));
+    builtReleaseVersion = String(metaMod?.RELEASE_VERSION ?? "").trim().replace(/^v/i, "");
+  } catch {}
+
   const transport = {
     mode: "extension",
     extensionId: ext.runtime.id || "",
-    extensionVersion: ext.runtime.getManifest?.()?.version || "",
+    extensionVersion: builtReleaseVersion || ext.runtime.getManifest?.()?.version || "",
     browserKind: globalThis.location?.protocol === "https:" && !globalThis.browser ? "chromium" : "firefox",
     iconUrl: ext.runtime.getURL("icons/icon.svg"),
     defaultConnectorName: "Gemini Bridge",

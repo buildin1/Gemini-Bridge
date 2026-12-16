@@ -26,6 +26,8 @@ import {
   pickWallpaper,
   clearWallpaper,
 } from "./api.js";
+import { RELEASE_VERSION } from "./build_meta.js";
+import { compareReleaseVersion, normalizeReleaseVersion } from "./version_utils.js";
 
 const ext = globalThis.browser ?? globalThis.chrome;
 const CHANNEL = "gemini-bridge-v1";
@@ -34,32 +36,13 @@ const REPO_SLUG = "buildin1/Gemini-Bridge";
 const REPO_URL = `https://github.com/${REPO_SLUG}`;
 const RELEASES_URL = `${REPO_URL}/releases/latest`;
 const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO_SLUG}/releases/latest`;
-const UPDATE_CACHE_KEY = "gemini_bridge_update_cache_v1";
+const UPDATE_CACHE_KEY = "gemini_bridge_update_cache_v2";
 const UPDATE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
-function parseSemver(raw) {
-  const cleaned = String(raw ?? "").trim().replace(/^v/i, "");
-  const m = cleaned.match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?/);
-  if (!m) return null;
-  return {
-    major: Number(m[1] || 0),
-    minor: Number(m[2] || 0),
-    patch: Number(m[3] || 0),
-    pre: m[4] || "",
-  };
-}
-
-function compareSemver(a, b) {
-  const pa = parseSemver(a);
-  const pb = parseSemver(b);
-  if (!pa || !pb) return 0;
-  for (const key of ["major", "minor", "patch"]) {
-    if (pa[key] !== pb[key]) return pa[key] > pb[key] ? 1 : -1;
-  }
-  if (!pa.pre && !pb.pre) return 0;
-  if (!pa.pre) return 1;
-  if (!pb.pre) return -1;
-  return pa.pre === pb.pre ? 0 : pa.pre > pb.pre ? 1 : -1;
+function getCurrentExtensionVersion() {
+  const built = normalizeReleaseVersion(RELEASE_VERSION);
+  if (built) return built;
+  return normalizeReleaseVersion(ext?.runtime?.getManifest?.()?.version ?? "0.0.0") || "0.0.0";
 }
 
 function extractReleaseSummary(body, fallbackName = "") {
@@ -111,7 +94,7 @@ function writeLocalCache(key, value) {
 }
 
 async function checkRepoUpdate({ force = false } = {}) {
-  const currentVersion = String(ext?.runtime?.getManifest?.()?.version ?? "0.0.0").trim();
+  const currentVersion = getCurrentExtensionVersion();
   const now = Date.now();
   const cached = await readLocalCache(UPDATE_CACHE_KEY);
   if (
@@ -152,8 +135,8 @@ async function checkRepoUpdate({ force = false } = {}) {
       return payload;
     }
     const latestTag = String(data?.tag_name ?? "").trim();
-    const latestVersion = latestTag.replace(/^v/i, "") || currentVersion;
-    const hasUpdate = Boolean(latestTag && compareSemver(latestVersion, currentVersion) > 0);
+    const latestVersion = normalizeReleaseVersion(latestTag) || currentVersion;
+    const hasUpdate = Boolean(latestTag && compareReleaseVersion(latestVersion, currentVersion) > 0);
     const releaseUrl =
       typeof data?.html_url === "string" && data.html_url.startsWith("https://github.com/")
         ? data.html_url
@@ -181,7 +164,7 @@ async function checkRepoUpdate({ force = false } = {}) {
       latestVersion: cached?.latestVersion ?? "",
       latestTag: cached?.latestTag ?? "",
       hasUpdate: Boolean(
-        cached?.latestVersion && compareSemver(cached.latestVersion, currentVersion) > 0
+        cached?.latestVersion && compareReleaseVersion(cached.latestVersion, currentVersion) > 0
       ),
       repoUrl: REPO_URL,
       releaseUrl: cached?.releaseUrl || RELEASES_URL,

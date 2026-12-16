@@ -5,6 +5,7 @@ import { compareSemver, createPluginHost, validateManifest } from "./src/plugin_
 import { PRISM_WEB_MANIFEST } from "./src/plugins/prism-web/manifest.js";
 import { SKILL_INJECTOR_MANIFEST } from "./src/plugins/skill-injector/manifest.js";
 import { normalizeSkillList, normalizeSkillName, parseSkillInput } from "./src/plugins/skill-injector/index.js";
+import { compareReleaseVersion } from "./src/version_utils.js";
 import { PRISM_THEMES, buildHostThemeVars, resolveThemePreset } from "./src/plugins/prism-web/themes.js";
 import { isAllowedWallpaperSource } from "./src/plugins/prism-web/wallpaper.js";
 
@@ -272,6 +273,16 @@ await test("6. skill-injector 清单校验与技能名标准化/批量解析", (
     { name: "work", enabled: true },
     { name: "adb-device", enabled: false },
   ]);
+});
+
+await test("7. 发布版本比较支持 -fork.<N> 数值递增与标准 SemVer", () => {
+  assert.equal(compareReleaseVersion("v0.2.3-fork.1", "0.2.3"), 1, "fork.1 应大于基础版 0.2.3");
+  assert.equal(compareReleaseVersion("v0.2.3-fork.6", "0.2.3-fork.1"), 1, "fork.6 应大于 fork.1");
+  assert.equal(compareReleaseVersion("v0.2.3-fork.10", "v0.2.3-fork.2"), 1, "fork.10 应按数值大于 fork.2");
+  assert.equal(compareReleaseVersion("v0.2.3-fork.7", "0.2.3-fork.7"), 0, "同版本应相等");
+  assert.equal(compareReleaseVersion("0.2.4", "0.2.3-fork.99"), 1, "主次补丁升级应大于旧版任意 fork");
+  assert.equal(compareReleaseVersion("0.2.3-beta.1", "0.2.3"), -1, "普通预发布版仍应小于正式版");
+  assert.equal(compareReleaseVersion("0.2.3-beta.1-fork.2", "0.2.3-beta.1-fork.1"), 1, "预发布附带 fork 应按数值比较");
 });
 
 console.log(`\nAll ${passed} plugin host tests passed!`);

@@ -41,6 +41,7 @@
     {
       "resources": [
         "bridge_overlay.js",
+        "build_meta.js",
         "chat_model_memory.js",
         "consent_detector.js",
         "i18n.js",
@@ -50,6 +51,7 @@
         "sidebar_pins.js",
         "page_quota_bridge.js",
         "thinking_level.js",
+        "version_utils.js",
         "plugin_host.js",
         "plugins/prism-web/manifest.js",
         "plugins/prism-web/index.js",

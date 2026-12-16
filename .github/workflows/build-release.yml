@@ -37,7 +37,22 @@ jobs:
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "Detected version: $V"
 
+      - name: Resolve tag
+        id: tag
+        run: |
+          BASE="${{ steps.ver.outputs.version }}"
+          MAX=$(git tag -l "v${BASE}-fork.*" | sed -E 's/.*-fork\.([0-9]+)$/\1/' | sort -n | tail -n1)
+          if [ -z "$MAX" ]; then
+            TAG="v${BASE}-fork.1"
+          else
+            TAG="v${BASE}-fork.$((MAX + 1))"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Release tag: $TAG"
+
       - name: Build extensions
+        env:
+          GEMINI_BRIDGE_RELEASE_TAG: ${{ steps.tag.outputs.tag }}
         run: node extension/build.mjs
 
       - name: Build source archive (includes backend fix)
@@ -51,18 +66,10 @@ jobs:
           sha256sum gemini-bridge-chromium.zip gemini-bridge-firefox.zip gemini-bridge-source.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Resolve tag
-        id: tag
+      - name: Push tag
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          BASE="${{ steps.ver.outputs.version }}"
-          COUNT=$(git tag -l "v${BASE}-fork*" | wc -l)
-          if [ "$COUNT" -eq 0 ]; then
-            TAG="v${BASE}-fork.1"
-          else
-            TAG="v${BASE}-fork.$((COUNT + 1))"
-          fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Release tag: $TAG"
           git tag "$TAG"
           git push origin "$TAG"
 

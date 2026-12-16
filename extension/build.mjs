@@ -19,6 +19,7 @@ const RUNTIME_FILES = [
   "api.js",
   "background.js",
   "bridge_overlay.js",
+  "build_meta.js",
   "chat_model_memory.js",
   "client.js",
   "consent_detector.js",
@@ -47,6 +48,7 @@ const RUNTIME_FILES = [
   "sidebar_pins.js",
   "style.css",
   "thinking_level.js",
+  "version_utils.js",
   "icons/icon.svg",
   "icons/icon-16.png",
   "icons/icon-32.png",
@@ -110,15 +112,63 @@ if (list.length === 0) {
 
 fs.mkdirSync(DIST_DIR, { recursive: true });
 
+function resolveReleaseVersion(baseVersion) {
+  const fromEnv = String(process.env.GEMINI_BRIDGE_RELEASE_TAG ?? "").trim().replace(/^v/i, "");
+  if (fromEnv) return fromEnv;
+  try {
+    const exact = execFileSync("git", ["describe", "--tags", "--exact-match", "HEAD"], {
+      cwd: ROOT_DIR,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim().replace(/^v/i, "");
+    if (exact) return exact;
+  } catch {}
+  try {
+    const tagsRaw = execFileSync("git", ["tag", "-l", `v${baseVersion}-fork.*`], {
+      cwd: ROOT_DIR,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (tagsRaw) {
+      let bestNum = 0;
+      let bestTag = "";
+      for (const t of tagsRaw.split(/\r?\n/)) {
+        const m = t.trim().match(/-fork\.(\d+)$/i);
+        if (m) {
+          const n = Number(m[1]);
+          if (n > bestNum) {
+            bestNum = n;
+            bestTag = t.trim().replace(/^v/i, "");
+          }
+        }
+      }
+      if (bestTag) return bestTag;
+    }
+  } catch {}
+  return String(baseVersion || "").trim();
+}
+
+function writeBuildMeta(targetDir, releaseVersion) {
+  const metaPath = path.join(targetDir, "build_meta.js");
+  const content = `// Generated at build time by extension/build.mjs\nexport const RELEASE_VERSION = ${JSON.stringify(releaseVersion)};\n`;
+  fs.writeFileSync(metaPath, content, "utf8");
+}
+
 for (const target of list) {
   const outDir = path.join(DIST_DIR, target.name);
   ensureCleanDir(outDir);
   copyRuntimeFiles(outDir);
   const manifestSrc = path.join(EXT_DIR, target.manifest);
   const manifestDst = path.join(outDir, "manifest.json");
-  fs.copyFileSync(manifestSrc, manifestDst);
+  const manifestObj = JSON.parse(fs.readFileSync(manifestSrc, "utf8"));
+  const releaseVersion = resolveReleaseVersion(manifestObj.version);
+  if (target.name === "chromium" && releaseVersion && releaseVersion !== manifestObj.version) {
+    manifestObj.version_name = releaseVersion;
+  }
+  fs.writeFileSync(manifestDst, JSON.stringify(manifestObj, null, 2) + "\n", "utf8");
+  writeBuildMeta(outDir, releaseVersion);
 
   const zipPath = path.join(DIST_DIR, `gemini-bridge-${target.name}.zip`);
   createZip(outDir, zipPath);
-  console.log(`[build] ${target.name} -> ${path.relative(ROOT_DIR, outDir)}/ (+ ${path.relative(ROOT_DIR, zipPath)})`);
+  console.log(`[build] ${target.name} (${releaseVersion}) -> ${path.relative(ROOT_DIR, outDir)}/ (+ ${path.relative(ROOT_DIR, zipPath)})`);
 }
