@@ -5208,16 +5208,47 @@ export async function appendSkillMentionsInEditor(
   editor,
   doc = document,
   skillNames = [],
-  { timeoutMs = 1300, pollMs = 16 } = {}
+  { timeoutMs = 2000, pollMs = 16 } = {}
 ) {
   const list = Array.isArray(skillNames)
     ? skillNames
-        .map((n) => String(n ?? "").trim().replace(/^@+/, "").trim())
+        .map((n) => String(n ?? "").trim().replace(/^@+/, "").replace(/^user:/i, "").trim())
         .filter(Boolean)
     : [];
   const injected = [];
   const failed = [];
   if (!editor || list.length === 0) return { injected, failed };
+
+  const normKey = (s) =>
+    String(s ?? "")
+      .trim()
+      .replace(/^@+/, "")
+      .replace(/^user:/i, "")
+      .replace(/\s+/g, " ")
+      .toLowerCase();
+
+  const safeRollbackTail = (expectedSuffix) => {
+    if (!expectedSuffix || typeof doc.execCommand !== "function") return;
+    const plain = getEditorPlainText(editor).replace(/[\u200b-\u200d\ufeff]/g, "");
+    if (!plain.toLowerCase().endsWith(expectedSuffix.toLowerCase())) return;
+    moveCaretToEnd(editor, doc);
+    for (let i = 0; i < expectedSuffix.length; i++) {
+      try {
+        doc.execCommand("delete", false);
+      } catch {}
+    }
+  };
+
+  const pokeFilter = (text) => {
+    try {
+      const lastCh = text ? text[text.length - 1] : "@";
+      const inp = makeInputEvent("input", "insertText", lastCh);
+      if (inp) editor.dispatchEvent(inp);
+      doc.dispatchEvent?.(new Event("selectionchange"));
+      const ku = makeKeyEvent("keyup", lastCh, "");
+      if (ku) editor.dispatchEvent(ku);
+    } catch {}
+  };
 
   const rootEl = doc.documentElement;
   const alreadySuppressed = rootEl?.getAttribute?.("data-gb-activating-mention") === "1";
@@ -5228,107 +5259,127 @@ export async function appendSkillMentionsInEditor(
   }
 
   try {
+    // 等待上一个 @ 芯片（如 @Gemini Bridge）在 Quill/Angular 中彻底落定，避免连续触发被菜单冷却吞掉
+    await new Promise((r) => setTimeout(r, 60));
+
     for (const skillName of list) {
       if (hasConnectorMentionInEditor(editor, skillName)) continue;
-      editor.focus?.();
-      moveCaretToEnd(editor, doc);
 
-      const openMenus = [...doc.querySelectorAll('[role="menu"]')].filter(isElementVisibleForMention);
-      if (openMenus.length > 0) {
-        dismissFloatingMenus(doc);
-        await new Promise((r) => setTimeout(r, 30));
-      }
-
-      const preExistingNodes = new Set(
-        [...doc.querySelectorAll('[role="menuitem"], [role="option"]')].filter(isElementVisibleForMention)
-      );
-
-      const curBefore = getEditorPlainText(editor);
-      let insertedSpace = false;
-      if (curBefore.length > 0 && !/[\s\u00a0]$/.test(curBefore) && typeof doc.execCommand === "function") {
-        try {
-          if (doc.execCommand("insertText", false, " ")) insertedSpace = true;
-        } catch {}
-      }
-
-      let insertedAt = false;
-      if (typeof doc.execCommand === "function") {
-        try {
-          insertedAt = Boolean(doc.execCommand("insertText", false, "@"));
-        } catch {}
-      }
-      if (!insertedAt) {
-        const bi = makeInputEvent("beforeinput", "insertText", "@");
-        if (bi) editor.dispatchEvent(bi);
-        insertedAt = getEditorPlainText(editor).endsWith("@");
-      }
-      if (!insertedAt) {
-        failed.push(skillName);
-        continue;
-      }
-
-      const startedAt = Date.now();
-      const deadline = startedAt + timeoutMs;
-      let poked = false;
-      let menu = { all: [], apps: [], customApps: [], skills: [] };
-      while (Date.now() <= deadline) {
-        menu = extractConnectorMenuCandidates(doc, { excludeNodes: preExistingNodes });
-        if (menu.all.length > 0) break;
-        if (!poked && Date.now() - startedAt >= 240) {
-          poked = true;
-          fireAtMentionPoke(editor, doc);
-        }
-        await new Promise((r) => setTimeout(r, pollMs));
-      }
-
-      const wantedLower = skillName.toLowerCase();
+      const wantedLower = normKey(skillName);
       const findSkill = (m) =>
-        m.skills.find((it) => it.name.toLowerCase() === wantedLower) ||
-        m.all.find((it) => it.name.toLowerCase() === wantedLower) ||
-        m.skills.find((it) => it.name.toLowerCase().includes(wantedLower)) ||
-        m.all.find((it) => it.name.toLowerCase().includes(wantedLower)) ||
+        m.skills.find((it) => normKey(it.name) === wantedLower) ||
+        m.all.find((it) => normKey(it.name) === wantedLower) ||
+        m.skills.find((it) => normKey(it.name).includes(wantedLower)) ||
+        m.all.find((it) => normKey(it.name).includes(wantedLower)) ||
         null;
 
-      let matched = menu.all.length > 0 ? findSkill(menu) : null;
-      let typedLen = 0;
+      let skillInjected = false;
 
-      if (menu.all.length > 0 && !matched && typeof doc.execCommand === "function") {
-        try {
-          if (doc.execCommand("insertText", false, skillName)) {
-            typedLen = skillName.length;
-            const filterDeadline = Date.now() + Math.min(Math.max(timeoutMs, 400), 1400);
-            while (Date.now() <= filterDeadline) {
-              await new Promise((r) => setTimeout(r, pollMs));
-              menu = extractConnectorMenuCandidates(doc, { excludeNodes: preExistingNodes });
-              matched = findSkill(menu);
-              if (matched) break;
-            }
+      for (let attempt = 0; attempt < 2 && !skillInjected; attempt++) {
+        if (attempt > 0) {
+          await new Promise((r) => setTimeout(r, 180));
+        }
+        editor.focus?.();
+        moveCaretToEnd(editor, doc);
+
+        const openMenus = [...doc.querySelectorAll('[role="menu"]')].filter(isElementVisibleForMention);
+        if (openMenus.length > 0) {
+          dismissFloatingMenus(doc);
+          await new Promise((r) => setTimeout(r, 40));
+        }
+
+        const preExistingNodes = new Set(
+          [...doc.querySelectorAll('[role="menuitem"], [role="option"]')].filter(isElementVisibleForMention)
+        );
+
+        const curBefore = getEditorPlainText(editor);
+        let insertedSpace = false;
+        if (curBefore.length > 0 && !/[\s\u00a0]$/.test(curBefore) && typeof doc.execCommand === "function") {
+          try {
+            if (doc.execCommand("insertText", false, " ")) insertedSpace = true;
+          } catch {}
+        }
+
+        let insertedAt = false;
+        if (typeof doc.execCommand === "function") {
+          try {
+            insertedAt = Boolean(doc.execCommand("insertText", false, "@"));
+          } catch {}
+        }
+        if (!insertedAt) {
+          const bi = makeInputEvent("beforeinput", "insertText", "@");
+          if (bi) editor.dispatchEvent(bi);
+          insertedAt = getEditorPlainText(editor).endsWith("@");
+        }
+        if (!insertedAt) {
+          if (insertedSpace) safeRollbackTail(" ");
+          continue;
+        }
+
+        const startedAt = Date.now();
+        const deadline = startedAt + timeoutMs;
+        let poked = false;
+        let menu = { all: [], apps: [], customApps: [], skills: [] };
+        while (Date.now() <= deadline) {
+          menu = extractConnectorMenuCandidates(doc, { excludeNodes: preExistingNodes });
+          if (menu.all.length > 0) break;
+          if (!poked && Date.now() - startedAt >= 200) {
+            poked = true;
+            fireAtMentionPoke(editor, doc);
           }
-        } catch {}
+          await new Promise((r) => setTimeout(r, pollMs));
+        }
+
+        let matched = menu.all.length > 0 ? findSkill(menu) : null;
+        let typedText = "";
+
+        if (menu.all.length > 0 && !matched && typeof doc.execCommand === "function") {
+          try {
+            if (doc.execCommand("insertText", false, skillName)) {
+              typedText = skillName;
+              const filterStart = Date.now();
+              const filterDeadline = filterStart + Math.max(timeoutMs, 2200);
+              let filterPoked = false;
+              while (Date.now() <= filterDeadline) {
+                await new Promise((r) => setTimeout(r, pollMs));
+                menu = extractConnectorMenuCandidates(doc, { excludeNodes: preExistingNodes });
+                matched = findSkill(menu);
+                if (matched) break;
+                if (!filterPoked && Date.now() - filterStart >= 240) {
+                  filterPoked = true;
+                  pokeFilter(skillName);
+                }
+              }
+            }
+          } catch {}
+        }
+
+        if (matched) {
+          dispatchSafeClick(matched.el);
+          const closeDeadline = Date.now() + 300;
+          while (Date.now() < closeDeadline) {
+            if (
+              hasConnectorMentionInEditor(editor, skillName) ||
+              hasConnectorMentionInEditor(editor, matched.name)
+            ) {
+              break;
+            }
+            if (!matched.el.isConnected && extractConnectorMenuCandidates(doc).all.length === 0) break;
+            await new Promise((r) => setTimeout(r, 16));
+          }
+          await new Promise((r) => setTimeout(r, 50));
+          injected.push(matched.name);
+          skillInjected = true;
+        } else {
+          // 仅当末尾确实仍是本次键入的 @技能名 时才精准回滚，避免误删正文
+          const suffix = (insertedSpace ? " " : "") + "@" + typedText;
+          safeRollbackTail(suffix);
+          dismissFloatingMenus(doc);
+          await new Promise((r) => setTimeout(r, 40));
+        }
       }
 
-      if (matched) {
-        dispatchSafeClick(matched.el);
-        const closeDeadline = Date.now() + 200;
-        while (Date.now() < closeDeadline) {
-          if (!matched.el.isConnected || extractConnectorMenuCandidates(doc).all.length === 0) break;
-          await new Promise((r) => setTimeout(r, 16));
-        }
-        await new Promise((r) => setTimeout(r, 25));
-        injected.push(matched.name);
-      } else {
-        // 未在 @ 菜单中找到该技能：清理已输入的 @技能名，避免污染正文
-        const charsToDelete = 1 + typedLen + (insertedSpace ? 1 : 0);
-        if (typeof doc.execCommand === "function") {
-          moveCaretToEnd(editor, doc);
-          for (let i = 0; i < charsToDelete; i++) {
-            try {
-              doc.execCommand("delete", false);
-            } catch {}
-          }
-        }
-        dismissFloatingMenus(doc);
-        await new Promise((r) => setTimeout(r, 25));
+      if (!skillInjected) {
         failed.push(skillName);
       }
     }
@@ -7327,6 +7378,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       const shouldFillTicket = Boolean(state.dashboard?.capabilities?.sessionTickets && transport.chatTicket);
       const skillsToInject = [...activeInjectedSkills];
       let ticketFilledInHook = false;
+      let skillInjectFailed = [];
       const res = await activateGeminiConnector({
         doc: document,
         pillEl: cachedFound?.pill || findComposerPill(document)?.pill || null,
@@ -7336,7 +7388,8 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
             ? async ({ editor, stashedDraft }) => {
                 if (destroyed || location.pathname !== activationPath || state.selectedConnectionId !== activationCid) return;
                 if (skillsToInject.length > 0 && editor) {
-                  await appendSkillMentionsInEditor(editor, document, skillsToInject);
+                  const skRes = await appendSkillMentionsInEditor(editor, document, skillsToInject);
+                  if (skRes?.failed?.length) skillInjectFailed = skRes.failed;
                 }
                 if (shouldFillTicket) {
                   if (destroyed || location.pathname !== activationPath || state.selectedConnectionId !== activationCid) return;
@@ -7353,9 +7406,13 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         if (ed) {
           const missing = skillsToInject.filter((sk) => !hasConnectorMentionInEditor(ed, sk));
           if (missing.length > 0) {
-            await appendSkillMentionsInEditor(ed, document, missing);
+            const skRes = await appendSkillMentionsInEditor(ed, document, missing);
+            if (skRes?.failed?.length) skillInjectFailed = skRes.failed;
           }
         }
+      }
+      if (skillInjectFailed.length > 0) {
+        showToast(`未在 @ 菜单匹配到技能：${skillInjectFailed.map((s) => "@" + s).join("、")}`, "info");
       }
       if (res.status === "activated" || res.status === "already_active") {
         if (res.autoDetected && res.name) {
