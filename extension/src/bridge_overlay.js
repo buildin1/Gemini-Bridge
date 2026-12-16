@@ -5204,6 +5204,142 @@ export async function activateGeminiConnector({
   }
 }
 
+export async function appendSkillMentionsInEditor(
+  editor,
+  doc = document,
+  skillNames = [],
+  { timeoutMs = 1300, pollMs = 16 } = {}
+) {
+  const list = Array.isArray(skillNames)
+    ? skillNames
+        .map((n) => String(n ?? "").trim().replace(/^@+/, "").trim())
+        .filter(Boolean)
+    : [];
+  const injected = [];
+  const failed = [];
+  if (!editor || list.length === 0) return { injected, failed };
+
+  const rootEl = doc.documentElement;
+  const alreadySuppressed = rootEl?.getAttribute?.("data-gb-activating-mention") === "1";
+  let setSuppressed = false;
+  if (!alreadySuppressed && rootEl?.setAttribute) {
+    rootEl.setAttribute("data-gb-activating-mention", "1");
+    setSuppressed = true;
+  }
+
+  try {
+    for (const skillName of list) {
+      if (hasConnectorMentionInEditor(editor, skillName)) continue;
+      editor.focus?.();
+      moveCaretToEnd(editor, doc);
+
+      const openMenus = [...doc.querySelectorAll('[role="menu"]')].filter(isElementVisibleForMention);
+      if (openMenus.length > 0) {
+        dismissFloatingMenus(doc);
+        await new Promise((r) => setTimeout(r, 30));
+      }
+
+      const preExistingNodes = new Set(
+        [...doc.querySelectorAll('[role="menuitem"], [role="option"]')].filter(isElementVisibleForMention)
+      );
+
+      const curBefore = getEditorPlainText(editor);
+      let insertedSpace = false;
+      if (curBefore.length > 0 && !/[\s\u00a0]$/.test(curBefore) && typeof doc.execCommand === "function") {
+        try {
+          if (doc.execCommand("insertText", false, " ")) insertedSpace = true;
+        } catch {}
+      }
+
+      let insertedAt = false;
+      if (typeof doc.execCommand === "function") {
+        try {
+          insertedAt = Boolean(doc.execCommand("insertText", false, "@"));
+        } catch {}
+      }
+      if (!insertedAt) {
+        const bi = makeInputEvent("beforeinput", "insertText", "@");
+        if (bi) editor.dispatchEvent(bi);
+        insertedAt = getEditorPlainText(editor).endsWith("@");
+      }
+      if (!insertedAt) {
+        failed.push(skillName);
+        continue;
+      }
+
+      const startedAt = Date.now();
+      const deadline = startedAt + timeoutMs;
+      let poked = false;
+      let menu = { all: [], apps: [], customApps: [], skills: [] };
+      while (Date.now() <= deadline) {
+        menu = extractConnectorMenuCandidates(doc, { excludeNodes: preExistingNodes });
+        if (menu.all.length > 0) break;
+        if (!poked && Date.now() - startedAt >= 240) {
+          poked = true;
+          fireAtMentionPoke(editor, doc);
+        }
+        await new Promise((r) => setTimeout(r, pollMs));
+      }
+
+      const wantedLower = skillName.toLowerCase();
+      const findSkill = (m) =>
+        m.skills.find((it) => it.name.toLowerCase() === wantedLower) ||
+        m.all.find((it) => it.name.toLowerCase() === wantedLower) ||
+        m.skills.find((it) => it.name.toLowerCase().includes(wantedLower)) ||
+        m.all.find((it) => it.name.toLowerCase().includes(wantedLower)) ||
+        null;
+
+      let matched = menu.all.length > 0 ? findSkill(menu) : null;
+      let typedLen = 0;
+
+      if (menu.all.length > 0 && !matched && typeof doc.execCommand === "function") {
+        try {
+          if (doc.execCommand("insertText", false, skillName)) {
+            typedLen = skillName.length;
+            const filterDeadline = Date.now() + Math.min(Math.max(timeoutMs, 400), 1400);
+            while (Date.now() <= filterDeadline) {
+              await new Promise((r) => setTimeout(r, pollMs));
+              menu = extractConnectorMenuCandidates(doc, { excludeNodes: preExistingNodes });
+              matched = findSkill(menu);
+              if (matched) break;
+            }
+          }
+        } catch {}
+      }
+
+      if (matched) {
+        dispatchSafeClick(matched.el);
+        const closeDeadline = Date.now() + 200;
+        while (Date.now() < closeDeadline) {
+          if (!matched.el.isConnected || extractConnectorMenuCandidates(doc).all.length === 0) break;
+          await new Promise((r) => setTimeout(r, 16));
+        }
+        await new Promise((r) => setTimeout(r, 25));
+        injected.push(matched.name);
+      } else {
+        // 未在 @ 菜单中找到该技能：清理已输入的 @技能名，避免污染正文
+        const charsToDelete = 1 + typedLen + (insertedSpace ? 1 : 0);
+        if (typeof doc.execCommand === "function") {
+          moveCaretToEnd(editor, doc);
+          for (let i = 0; i < charsToDelete; i++) {
+            try {
+              doc.execCommand("delete", false);
+            } catch {}
+          }
+        }
+        dismissFloatingMenus(doc);
+        await new Promise((r) => setTimeout(r, 25));
+        failed.push(skillName);
+      }
+    }
+    return { injected, failed };
+  } finally {
+    if (setSuppressed && rootEl?.removeAttribute) {
+      rootEl.removeAttribute("data-gb-activating-mention");
+    }
+  }
+}
+
 export function pickAutoWebConsentButton(buttons) {
   return buttons?.persistentEl || buttons?.unspecifiedEl || buttons?.onceEl || null;
 }
@@ -5938,6 +6074,23 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       }
     }, USAGE_TTL_MS);
   }
+
+  // === 技能自动注入（skill-injector 插件配置同步） ===
+  let activeInjectedSkills = [];
+  const onSkillInjectorConfig = (ev) => {
+    const detail = ev?.detail;
+    if (!detail || detail.enabled === false || !Array.isArray(detail.skills)) {
+      activeInjectedSkills = [];
+      return;
+    }
+    activeInjectedSkills = detail.skills
+      .map((s) => String(s ?? "").trim().replace(/^@+/, "").trim())
+      .filter(Boolean);
+  };
+  document.addEventListener("gemini-bridge:skill-injector-config", onSkillInjectorConfig);
+  try {
+    document.dispatchEvent(new CustomEvent("gemini-bridge:skill-injector-query"));
+  } catch {}
 
   // === 思考强度（Thinking Level）灵动岛浮层状态 ===
   let thinkState = thinkingController?.getState?.() || null;
@@ -6903,8 +7056,12 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     if (!plain) return false;
 
     const targetName = effectiveConnectorName();
-    if (hasConnectorMentionInEditor(editor, targetName)) return false;
-    // 只要当前输入框尚未挂载 @连接器芯片，每次发送都自动注入激活状态与会话编号，防止切换/长对话后服务端丢工具绑定
+    const missingConnector = !hasConnectorMentionInEditor(editor, targetName);
+    const missingSkill =
+      activeInjectedSkills.length > 0 &&
+      activeInjectedSkills.some((sk) => !hasConnectorMentionInEditor(editor, sk));
+    if (!missingConnector && !missingSkill) return false;
+    // 只要当前输入框尚未挂载 @连接器芯片或已启用的 @技能芯片，每次发送都自动注入，防止长对话/上下文压缩后丢绑定或丢技能
     return true;
   }
 
@@ -7168,21 +7325,38 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     renderTop();
     try {
       const shouldFillTicket = Boolean(state.dashboard?.capabilities?.sessionTickets && transport.chatTicket);
+      const skillsToInject = [...activeInjectedSkills];
       let ticketFilledInHook = false;
       const res = await activateGeminiConnector({
         doc: document,
         pillEl: cachedFound?.pill || findComposerPill(document)?.pill || null,
         targetName,
-        beforeRestore: shouldFillTicket
-          ? async ({ stashedDraft }) => {
-              if (destroyed || location.pathname !== activationPath || state.selectedConnectionId !== activationCid) return;
-              const stashedToken = stashedDraft ? extractTicketTokens(stashedDraft)[0] || null : null;
-              await fillCurrentChatTicket(activationPath, activationCid, stashedToken, { headerMode: true });
-              ticketFilledInHook = true;
-            }
-          : null,
+        beforeRestore:
+          shouldFillTicket || skillsToInject.length > 0
+            ? async ({ editor, stashedDraft }) => {
+                if (destroyed || location.pathname !== activationPath || state.selectedConnectionId !== activationCid) return;
+                if (skillsToInject.length > 0 && editor) {
+                  await appendSkillMentionsInEditor(editor, document, skillsToInject);
+                }
+                if (shouldFillTicket) {
+                  if (destroyed || location.pathname !== activationPath || state.selectedConnectionId !== activationCid) return;
+                  const stashedToken = stashedDraft ? extractTicketTokens(stashedDraft)[0] || null : null;
+                  await fillCurrentChatTicket(activationPath, activationCid, stashedToken, { headerMode: true });
+                  ticketFilledInHook = true;
+                }
+              }
+            : null,
       });
       if (destroyed || location.pathname !== activationPath || state.selectedConnectionId !== activationCid) return res;
+      if (res.status === "already_active" && skillsToInject.length > 0) {
+        const ed = findComposerEditor(document, cachedFound?.pill || findComposerPill(document)?.pill || null);
+        if (ed) {
+          const missing = skillsToInject.filter((sk) => !hasConnectorMentionInEditor(ed, sk));
+          if (missing.length > 0) {
+            await appendSkillMentionsInEditor(ed, document, missing);
+          }
+        }
+      }
       if (res.status === "activated" || res.status === "already_active") {
         if (res.autoDetected && res.name) {
           setConnectorName(res.name);
@@ -13232,6 +13406,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     clearInterval(usageTimer);
     usageTimer = null;
     closeThinkPopover();
+    document.removeEventListener("gemini-bridge:skill-injector-config", onSkillInjectorConfig);
     document.removeEventListener("mousedown", onThinkOutside, false);
     document.removeEventListener("keydown", onThinkKeydown, true);
     unsubThinking?.();

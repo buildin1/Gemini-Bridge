@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { compareSemver, createPluginHost, validateManifest } from "./src/plugin_host.js";
 import { PRISM_WEB_MANIFEST } from "./src/plugins/prism-web/manifest.js";
+import { SKILL_INJECTOR_MANIFEST } from "./src/plugins/skill-injector/manifest.js";
+import { normalizeSkillList, normalizeSkillName, parseSkillInput } from "./src/plugins/skill-injector/index.js";
 import { PRISM_THEMES, buildHostThemeVars, resolveThemePreset } from "./src/plugins/prism-web/themes.js";
 import { isAllowedWallpaperSource } from "./src/plugins/prism-web/wallpaper.js";
 
@@ -244,6 +246,32 @@ await test("5. Prism Web 主题预设与壁纸白名单安全校验", () => {
   assert.equal(isAllowedWallpaperSource("https://evil.example.com/bg.png"), false, "必须拒绝外链 URL");
   assert.equal(isAllowedWallpaperSource("data:text/html;base64,PHNjcmlwdD4="), false, "必须拒绝 HTML data URL");
   assert.equal(isAllowedWallpaperSource("javascript:alert(1)"), false);
+});
+
+await test("6. skill-injector 清单校验与技能名标准化/批量解析", () => {
+  const res = validateManifest(SKILL_INJECTOR_MANIFEST);
+  assert.equal(res.ok, true, "skill-injector manifest 应通过校验");
+  assert.equal(res.manifest.id, "skill-injector");
+  assert.deepEqual(res.manifest.slots, ["settings"]);
+
+  assert.equal(normalizeSkillName("  @work  "), "work");
+  assert.equal(normalizeSkillName("user:adb-device"), "adb-device");
+  assert.deepEqual(parseSkillInput("@work, adb-device，@Work\nfocus-my-energy"), [
+    "work",
+    "adb-device",
+    "Work",
+    "focus-my-energy",
+  ]);
+  const deduped = normalizeSkillList([
+    { name: "@work", enabled: true },
+    { name: "WORK", enabled: false },
+    { name: "adb-device", enabled: false },
+    "",
+  ]);
+  assert.deepEqual(deduped, [
+    { name: "work", enabled: true },
+    { name: "adb-device", enabled: false },
+  ]);
 });
 
 console.log(`\nAll ${passed} plugin host tests passed!`);

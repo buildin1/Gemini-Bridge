@@ -60,6 +60,8 @@
         "plugins/zh-cn-pack/manifest.js",
         "plugins/zh-cn-pack/dict.js",
         "plugins/zh-cn-pack/index.js",
+        "plugins/skill-injector/manifest.js",
+        "plugins/skill-injector/index.js",
         "icons/icon.svg",
         "icons/icon-48.png"
       ],

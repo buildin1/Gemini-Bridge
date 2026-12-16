@@ -41,6 +41,8 @@ const RUNTIME_FILES = [
   "plugins/zh-cn-pack/dict.js",
   "plugins/zh-cn-pack/index.js",
   "plugins/zh-cn-pack/manifest.js",
+  "plugins/skill-injector/index.js",
+  "plugins/skill-injector/manifest.js",
   "renderers.js",
   "sidebar_pins.js",
   "style.css",
